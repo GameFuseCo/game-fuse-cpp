@@ -138,4 +138,4 @@ Tests/Standalone/run_tests.sh           # everything (starts and stops the test 
 Tests/Standalone/run_tests.sh --unit    # unit tests only, no node needed
 ```
 
-There are also Unreal automation tests for the core (`GameFuse.Multiplayer.Core.*` in the Session Frontend). **The Unreal layer (subsystem, room object, HTTP / WebSocket / ticker adapters) has not been compiled or run in an Unreal project yet; build the plugin in a UE 5.x project to verify it.** The core it wraps is the code the standalone tests cover.
+There are also Unreal automation tests for the core (`GameFuse.Multiplayer.Core.*` in the Session Frontend). The core the Unreal layer wraps is the code the standalone tests cover.
