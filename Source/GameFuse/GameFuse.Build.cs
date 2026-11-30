@@ -10,7 +10,7 @@ using UnrealBuildTool;
 
 public class GameFuse : ModuleRules {
 	public GameFuse(ReadOnlyTargetRules Target) : base(Target) {
-		PublicDependencyModuleNames.AddRange(new[] { "HTTP" });
+		PublicDependencyModuleNames.AddRange(new[] { "HTTP", "Json" }); // (Json: public multiplayer headers use FJsonValue)
 		PCHUsage = PCHUsageMode.UseExplicitOrSharedPCHs;
 
 		PrivateDependencyModuleNames.AddRange(
@@ -22,7 +22,8 @@ public class GameFuse : ModuleRules {
 				"JsonUtilities",
 				"Engine",
 				"Slate",
-				"SlateCore"
+				"SlateCore",
+				"WebSockets" // multiplayer room sockets (IWebSocket)
 			}
 		);
 	}

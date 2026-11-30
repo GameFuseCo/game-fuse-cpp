@@ -21,3 +21,120 @@ Use GameFuse in your UnrealEngine project to easily add authenticaion, user data
  *  Copyright (c) 2023-11-06 GameFuse
  *  All rights reserved.
  
+
+## Multiplayer
+
+GameFuse Multiplayer gives your game realtime rooms: matchmaking queues, private rooms with a 6-character code, messages between players, and automatic reconnection after a dropped connection. The game logic runs in **room code**, one JavaScript file you upload to GameFuse; the plugin is the client. It speaks the same protocol to the same host as the GameFuse browser client (the host is built on Colyseus 0.16).
+
+Docs:
+- [Overview](https://docs.gamefuse.co/Multiplayer/overview/)
+- [Quick start](https://docs.gamefuse.co/Multiplayer/quick%20start/)
+- [Room code reference](https://docs.gamefuse.co/Multiplayer/room%20code%20reference/)
+- [Connection drops and rejoining](https://docs.gamefuse.co/Multiplayer/connection%20drops%20and%20rejoining/)
+
+### Setup
+
+1. Turn on Multiplayer for your game on its Multiplayer tab in the GameFuse dashboard.
+2. Write and upload room code with the `gamefuse` CLI:
+   ```sh
+   npm i -g gamefuse
+   gamefuse multiplayer init      # makes a starter room code file
+   gamefuse multiplayer deploy    # uploads it (deploy --mode superpong for another game mode)
+   ```
+3. In Unreal, enable the GameFuse plugin. The multiplayer client uses the engine's `WebSockets` and `HTTP` modules (the plugin's Build.cs already depends on them). In C++, add `"GameFuse"` and `"Json"` to your module's Build.cs dependencies.
+
+Everything is on the `UGameFuseMultiplayer` game instance subsystem. It uses the game id and token from `UGameFuseManager::SetUpGame` (or call `SetGame(Id, Token)`). Rooms are `UGameFuseRoom` objects. All callbacks and events fire on the game thread.
+
+### C++
+
+```cpp
+#include "Subsystems/GameFuseMultiplayer.h"
+#include "Objects/GameFuseRoom.h"
+
+UGameFuseMultiplayer* Multiplayer = GetGameInstance()->GetSubsystem<UGameFuseMultiplayer>();
+
+// 1. Sign in: as a guest (saved and reused on later runs), or as the player signed in with UGameFuseUser.
+Multiplayer->SignInAsGuest(FGFMultiplayerCallback::CreateLambda([this, Multiplayer](bool bSuccess, const FGFMultiplayerError& Error) {
+	if (!bSuccess) { UE_LOG(LogTemp, Error, TEXT("%s"), *Error.Message); return; }
+
+	// 2. Join a queue (or CreateRoom / JoinRoom(Code, ...)).
+	TSharedPtr<FJsonObject> Options = MakeShared<FJsonObject>();
+	Options->SetStringField(TEXT("clientVersion"), TEXT("1"));
+	Multiplayer->JoinQueue(TEXT("1v1"), Options, FGFMultiplayerJoinCallback::CreateLambda(
+		[this](bool bJoined, UGameFuseRoom* Room, const FGFMultiplayerError& JoinError) {
+			if (!bJoined) { UE_LOG(LogTemp, Error, TEXT("%s (%s)"), *JoinError.Message, *JoinError.Code); return; }
+
+			UE_LOG(LogTemp, Log, TEXT("In room %s as seat %d"), *Room->GetCode(), Room->GetMe().Seat);
+
+			// 3. Events. Messages that arrive before you bind are kept and delivered when you do.
+			Room->OnMessageNative.AddLambda([](const FString& Type, const TSharedPtr<FJsonValue>& Data) {
+				UE_LOG(LogTemp, Log, TEXT("message %s"), *Type);
+			});
+			Room->OnClosed.AddDynamic(this, &AMyActor::HandleRoomClosed); // UFUNCTION(const FString& Reason, const FString& Detail)
+
+			// 4. Send messages to your room code's message(room, player, type, data).
+			TSharedPtr<FJsonObject> Move = MakeShared<FJsonObject>();
+			Move->SetNumberField(TEXT("x"), 1);
+			Room->SendObject(TEXT("move"), Move);
+		}));
+}));
+
+// Or: Multiplayer->UseGameFuseUserToken();   // after UGameFuseUser::SignIn
+// Or: Multiplayer->UseToken(AuthenticationToken);
+// Private rooms: Multiplayer->CreateRoom(TEXT(""), Options, Callback);  (or CreateRoom(TEXT("superpong"), ...) for a game mode)
+//                Multiplayer->JoinRoom(TEXT("K7M2QX"), Options, Callback);
+// Stop waiting:  Multiplayer->LeaveQueue();   (a waiting JoinQueue fails with Error.Code "cancelled")
+// After a crash/restart: Multiplayer->Resume(Callback);   (no room and an empty Error = nothing to resume)
+// Leave:         Room->Leave();
+```
+
+### Blueprints
+
+Get the **GameFuse Multiplayer** subsystem from the game instance, then:
+
+- **Sign In As Guest**, **Use GameFuse User Token** or **Use Token**
+- **Join Queue** (Queue, Options JSON), **Create Room** (Game Mode, Options JSON), **Join Room** (Code, Options JSON), **Resume**, **Leave Queue**. Options JSON is a JSON object as text, for example `{"clientVersion":"1"}`, or empty. Each join node has a callback with `bSuccess`, the `Room`, and an `Error` (Message, Code, Status).
+- On the room: bind **On Message** (Type, Data JSON), **On Players**, **On Reconnecting**, **On Reconnected**, **On Closed** (Reason, Detail). Call **Send (JSON)** (Type, Data JSON), **Leave**, and read **Get Code**, **Get Me**, **Get Players**, **Is Reconnecting**, **Is Closed**.
+- Settings: **Set Api Url** (only for a GameFuse other than gamefuse.co), **Set Game**, **Set Auto Reconnect**, **Set Client Version**.
+
+### Events
+
+| Event | Arguments | When |
+| --- | --- | --- |
+| `OnMessage` / `OnMessageNative` | type, data (JSON text / `FJsonValue`) | room code sent this player a message |
+| `OnPlayers` | `TArray<FGFMultiplayerPlayer>` (Id, Name, Seat, bConnected) | the player list changed |
+| `OnReconnecting` | | this player's connection dropped; the plugin is retrying (after 0.5, 1, 2, 3, 4, 5... s, for as long as the room holds the seat) |
+| `OnReconnected` | | back in; messages flow again |
+| `OnClosed` | reason, detail | `left` (you called Leave), `ended` (room code ended the game), `kicked`, `lost` (could not get back in time), `error` (the host closed the room), `no_match` (nobody else joined a queue in time) |
+
+Join errors carry `Error.Code` `no_match`, `rejected`, `cancelled` or `busy` from matchmaking. Messages are limited to 4 KB and 60 a second per player. The guest token and the room to resume are saved in `GameUserSettings.ini` under `[GameFuse.Multiplayer]`.
+
+Long matchmaking waits (room code with `findRoom`) keep the join request open; if your project lowers the engine's HTTP timeouts (`[HTTP]` in `DefaultEngine.ini`), keep them longer than your `matchmaking.waitSeconds`.
+
+### AI coding tools (MCP)
+
+GameFuse has an MCP server for AI coding tools (Claude Code, Cursor and others) that help you write room code and client code. See:
+
+- [MCP server](https://docs.gamefuse.co/Multiplayer/mcp%20server/)
+- [For AI coding agents](https://docs.gamefuse.co/Multiplayer/for%20ai%20coding%20agents/)
+
+For Claude Code (use your own `gfmcp_` key from the dashboard):
+
+```sh
+claude mcp add --transport http gamefuse https://gamefuse.co/mcp --header "Authorization: Bearer gfmcp_..."
+```
+
+### How it is built, and running the tests
+
+- `Source/GameFuse/Private/Multiplayer/Core/` is plain C++17 with no Unreal includes: msgpack, the Colyseus 0.16 frames, JSON, the room state machine (hello / players / messages / bye, close codes, reconnect retry schedule and give-up timing, keeping early messages) and the join / reconnect / resume flow, written against small interfaces for HTTP, WebSocket, timers and storage.
+- `Source/GameFuse/Private/Multiplayer/GameFuseMultiplayerPlatform.cpp` implements those interfaces with `FHttpModule`, `FWebSocketsModule`, `FTSTicker` and `GConfig`; `UGameFuseMultiplayer` and `UGameFuseRoom` expose them to C++ and Blueprints.
+- `Tests/Standalone/` compiles the same core with `clang++ -std=c++17` (no exceptions, no RTTI, warnings as errors, like an Unreal module) and tests it with plain POSIX sockets: unit tests for msgpack, frames, JSON and the state machine (with a fake clock), and integration tests against a local GameFuse test stack (a fake GameFuse API plus the real multiplayer host).
+
+Run the standalone tests (macOS or Linux; needs `clang++`, and for the integration tests `node` and a checkout of `game-fuse-rails` next to this repo, or `GAMEFUSE_MULTIPLAYER_DIR` pointing at its `multiplayer` folder):
+
+```sh
+Tests/Standalone/run_tests.sh           # everything (starts and stops the test stack on ports 3193 / 2693)
+Tests/Standalone/run_tests.sh --unit    # unit tests only, no node needed
+```
+
+There are also Unreal automation tests for the core (`GameFuse.Multiplayer.Core.*` in the Session Frontend). **The Unreal layer (subsystem, room object, HTTP / WebSocket / ticker adapters) has not been compiled or run in an Unreal project yet; build the plugin in a UE 5.x project to verify it.** The core it wraps is the code the standalone tests cover.

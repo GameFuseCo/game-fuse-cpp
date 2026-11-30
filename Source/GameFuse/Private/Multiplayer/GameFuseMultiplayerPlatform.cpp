@@ -32,7 +32,7 @@ namespace GameFuseMPUnreal {
 namespace PlatformDetail {
 
 /** Runs Task on the game thread later (never inside the current call). */
-void Defer(TFunction<void()> Task)
+void Defer(TUniqueFunction<void()> Task)
 {
 	AsyncTask(ENamedThreads::GameThread, MoveTemp(Task));
 }
@@ -217,7 +217,7 @@ public:
 private:
 
 	FString Url;
-	TSharedPtr<IWebSocket> Socket;
+	TSharedPtr< ::IWebSocket> Socket; // (Unreal's IWebSocket; the unqualified name here is the core interface we derive from)
 	std::shared_ptr<FSocketState> State;
 };
 
