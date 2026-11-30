@@ -1,0 +1,32 @@
+#!/bin/sh
+# Builds and runs the standalone tests for the GameFuse multiplayer core.
+# The core (Source/GameFuse/Private/Multiplayer/Core) is compiled the way an Unreal module
+# compiles it: C++17, no exceptions, no RTTI, warnings (shadowing included) as errors.
+#
+#   Tests/Standalone/run_tests.sh            all tests (integration tests need node and game-fuse-rails)
+#   Tests/Standalone/run_tests.sh --unit     unit tests only
+#   Tests/Standalone/run_tests.sh <text>     tests whose name contains <text>
+set -e
+HERE="$(cd "$(dirname "$0")" && pwd)"
+ROOT="$(cd "$HERE/../.." && pwd)"
+CORE="$ROOT/Source/GameFuse/Private/Multiplayer/Core"
+BUILD="$HERE/build"
+CXX="${CXX:-clang++}"
+mkdir -p "$BUILD"
+
+CORE_FLAGS="-std=c++17 -O1 -g -Wall -Wextra -Wshadow -Wconversion -Wno-sign-conversion -Werror -fno-exceptions -fno-rtti"
+TEST_FLAGS="-std=c++17 -O1 -g -Wall -Wextra -Werror -I$CORE -DGFMP_REPO_ROOT=\"$ROOT\""
+
+OBJECTS=""
+for SOURCE in "$CORE"/*.cpp; do
+	OBJECT="$BUILD/core_$(basename "$SOURCE" .cpp).o"
+	"$CXX" $CORE_FLAGS -c "$SOURCE" -o "$OBJECT"
+	OBJECTS="$OBJECTS $OBJECT"
+done
+for SOURCE in "$HERE"/*.cpp; do
+	OBJECT="$BUILD/test_$(basename "$SOURCE" .cpp).o"
+	"$CXX" $TEST_FLAGS -c "$SOURCE" -o "$OBJECT"
+	OBJECTS="$OBJECTS $OBJECT"
+done
+"$CXX" -pthread $OBJECTS -o "$BUILD/gfmp_tests"
+exec "$BUILD/gfmp_tests" "$@"

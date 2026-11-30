@@ -11,3 +11,6 @@ Intermediate/*
 #Unreal Engine Tool
 .uet/*
 *.bak
+
+# Standalone multiplayer core tests
+Tests/Standalone/build/
