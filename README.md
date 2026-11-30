@@ -29,6 +29,7 @@ GameFuse Multiplayer gives your game realtime rooms: matchmaking queues, private
 Docs:
 - [Overview](https://docs.gamefuse.co/Multiplayer/overview/)
 - [Quick start](https://docs.gamefuse.co/Multiplayer/quick%20start/)
+- [Unreal C++ client reference](https://docs.gamefuse.co/Multiplayer/unreal%20c%2B%2B%20client/)
 - [Room code reference](https://docs.gamefuse.co/Multiplayer/room%20code%20reference/)
 - [Connection drops and rejoining](https://docs.gamefuse.co/Multiplayer/connection%20drops%20and%20rejoining/)
 
