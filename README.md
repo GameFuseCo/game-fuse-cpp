@@ -2,11 +2,17 @@
 
 Use GameFuse in your UnrealEngine project to easily add authenticaion, user data, leaderboards, in game stores and more all without writing and hosting any servers, or writing any API code. Its never been easier to store your data online! GameFuse is always free for hobby and small indie projects. With larger usage there are metered usage fees.
 
+## What's new
+
+- **Realtime multiplayer for Unreal:** the `UGameFuseMultiplayer` subsystem and `UGameFuseRoom` cover matchmaking queues, private rooms with a 6-character code, messages both ways and reconnecting after a drop, from C++ or Blueprints. They use the engine's own `HTTP`, `WebSockets` and `Json` modules. See [Multiplayer](#multiplayer) below and the [Unreal C++ client docs](https://docs.gamefuse.co/Multiplayer/unreal%20c%2B%2B%20client/).
+- **AI coding tools (MCP):** connect Claude Code, Cursor and others to your GameFuse games. See [AI coding tools (MCP)](#ai-coding-tools-mcp).
+- **Docs:** everything is at https://docs.gamefuse.co.
+
 ## Getting Started
  - The first step of integrating GameFuse with your project, is to make an account in [Gamefuse.co](https://gamefuse.co/)
  - After creating your account, add your first game and note the ID and API Token.
  - With this setup, you can now connect via your game client.  
- - [Download](https://github.com/game-fuse/game-fuse-cpp/releases) the Plugin and unzip it or you can [Download it from the the Unreal Store](), then add to your UnrealEngine project in the Plugins folder and Enable it inside the Engine.
+ - [Download](https://github.com/GameFuseCo/game-fuse-cpp/releases) the Plugin and unzip it or you can [Download it from the the Unreal Store](), then add to your UnrealEngine project in the Plugins folder and Enable it inside the Engine.
  - if you want to use it in C++, add "GameFuse" plugin into your Project.build.cs
 
 
