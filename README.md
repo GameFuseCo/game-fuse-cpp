@@ -5,6 +5,7 @@ Use GameFuse in your UnrealEngine project to easily add authenticaion, user data
 ## What's new
 
 - **Realtime multiplayer for Unreal:** the `UGameFuseMultiplayer` subsystem and `UGameFuseRoom` cover matchmaking queues, private rooms with a 6-character code, messages both ways and reconnecting after a drop, from C++ or Blueprints. They use the engine's own `HTTP`, `WebSockets` and `Json` modules. See [Multiplayer](#multiplayer) below and the [Unreal C++ client docs](https://docs.gamefuse.co/Multiplayer/unreal%20c%2B%2B%20client/).
+- **Catch errors:** one line, `UGameFuseManager::CatchErrors()` (Blueprint node **Catch Errors**), sends your game's logged errors, fatal errors and crashes to the Errors tab of the GameFuse dashboard. See [Catch errors](#catch-errors).
 - **AI coding tools (MCP):** connect Claude Code, Cursor and others to your GameFuse games. See [AI coding tools (MCP)](#ai-coding-tools-mcp).
 - **Docs:** everything is at https://docs.gamefuse.co.
 
@@ -27,6 +28,32 @@ Use GameFuse in your UnrealEngine project to easily add authenticaion, user data
  *  Copyright (c) 2023-11-06 GameFuse
  *  All rights reserved.
  
+
+## Catch errors
+
+Send your game's errors and crashes to the **Errors** tab of your game on the GameFuse dashboard, where they are grouped, graphed and searchable, and you get an email about new errors and bursts. Docs: https://docs.gamefuse.co/Errors/overview/
+
+C++, once at start (it may come before `SetUpGame` finishes; events wait until the game id and token are known):
+
+```cpp
+#include "Subsystems/GameFuseManager.h"
+
+UGameFuseManager::CatchErrors();                       // or CatchErrors(TEXT("1.0.3"), /*bCaptureLoggedErrors*/ false)
+
+// Send one yourself (works without CatchErrors, needs SetUpGame):
+UGameFuseManager::SendError(TEXT("Save file was empty"), {{TEXT("slot"), TEXT("2")}});
+UGameFuseManager::SendError(TEXT("Shop did not load"), {});
+```
+
+Blueprints: call **Catch Errors** (GameFuse | Errors) in your Game Instance's Init or the first level's BeginPlay, and **Send Error** with a message and an optional map of details.
+
+What is caught:
+
+- lines logged with `Error` verbosity (`UE_LOG(..., Error, ...)`, failed ensures), as level `error` with the log category as the type; turn off with `bCaptureLoggedErrors = false`;
+- fatal errors and crashes, as level `crash` with the error text and call stack, written to disk while the game is dying and sent on the next start;
+- on desktop builds (not in the editor), a game that did not close cleanly last time (killed, hung, power loss): one `crash` event, "The game closed unexpectedly last time".
+
+Every event carries the platform (`unreal`), the plugin version, your release (the `Release` you pass, or Project Settings > Description > Project Version), the OS, the CPU, the signed-in GameFuse player's id and the current map. Events are saved first to `Saved/GameFuse/PendingErrors.json` (at most 50), then sent in batches about 2 seconds later; what is left when the game closes or crashes is sent on the next start. At most 30 events a minute are sent, and the same error at most 5 times a minute. If the server is busy or unreachable the events stay saved for later. The catcher never reports errors caused by sending errors, and swallows its own failures.
 
 ## Multiplayer
 
@@ -143,5 +170,7 @@ Run the standalone tests (macOS or Linux; needs `clang++`, and for the integrati
 Tests/Standalone/run_tests.sh           # everything (starts and stops the test stack on ports 3193 / 2693)
 Tests/Standalone/run_tests.sh --unit    # unit tests only, no node needed
 ```
+
+The error catcher is built the same way: `Source/GameFuse/Private/Errors/Core/` is plain C++17 (the saved queue, flood limits, request bodies and what each server answer does) and is covered by the same standalone unit tests (`errors: ...`); `Source/GameFuse/Private/Errors/GameFuseErrorCatcher.cpp` hooks it into `GLog`, the crash handler, `FTSTicker` and `FHttpModule`.
 
 There are also Unreal automation tests for the core (`GameFuse.Multiplayer.Core.*` in the Session Frontend). The core the Unreal layer wraps is the code the standalone tests cover.

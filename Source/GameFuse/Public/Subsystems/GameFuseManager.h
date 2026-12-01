@@ -189,6 +189,27 @@ public:
 	 */
 	FGuid FetchServerTime(FGFApiCallback Callback);
 
+	/**
+	 * Sends this game's errors and crashes to the Errors tab of the GameFuse dashboard. Call once at start;
+	 * it may be called before SetUpGame finishes (events wait until the game id and token are known).
+	 * Catches logged errors (UE_LOG Error, as level "error"), fatal errors and crashes (level "crash",
+	 * with the call stack), and on desktop builds a game that did not close cleanly last time.
+	 * Events are saved to Saved/GameFuse/PendingErrors.json first and sent in batches; what is left
+	 * from the last run is sent on the next start. See https://docs.gamefuse.co/Errors/overview/
+	 * @param Release Your game's version; empty uses Project Settings > Description > Project Version.
+	 * @param bCaptureLoggedErrors Also send lines logged with Error verbosity (fatal errors and crashes are always sent).
+	 */
+	UFUNCTION(BlueprintCallable, DisplayName = "Catch Errors", Category = "GameFuse | Errors")
+	static void CatchErrors(const FString& Release = TEXT(""), bool bCaptureLoggedErrors = true);
+
+	/**
+	 * Sends one error yourself (level "error", handled). Works without CatchErrors; needs SetUpGame.
+	 * @param Message What went wrong (up to 1,000 characters).
+	 * @param Context Extra details shown with the error (up to 4 KB as JSON). From C++ pass {} for none.
+	 */
+	UFUNCTION(BlueprintCallable, DisplayName = "Send Error", Category = "GameFuse | Errors", meta = (AutoCreateRefTerm = "Context"))
+	static void SendError(const FString& Message, const TMap<FString, FString>& Context);
+
 private:
 
 	FGFGameData GameData;

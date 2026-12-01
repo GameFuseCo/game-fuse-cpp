@@ -1,7 +1,7 @@
 {
   "FileVersion": 3,
-  "Version": "0300000",
-  "VersionName": "3.0.0",
+  "Version": "0301000",
+  "VersionName": "3.1.0",
   "FriendlyName": "GameFuse",
   "Description": "GameFuse is a web service for game developers. Add authentication, user data, leaderboards, in-game-store and more, all without setting up servers or managing API calls.",
   "Category": "CodePlugins",

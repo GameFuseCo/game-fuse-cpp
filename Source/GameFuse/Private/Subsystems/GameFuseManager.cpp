@@ -12,6 +12,7 @@
 #include "Subsystems/GameFuseUser.h"
 #include "Library/GameFuseLog.h"
 #include "Library/GameFuseUtilities.h"
+#include "Errors/GameFuseErrorCatcher.h"
 
 
 #pragma region Subsystem Overloads
@@ -20,10 +21,12 @@ void UGameFuseManager::Initialize(FSubsystemCollectionBase& Collection)
 {
 	Super::Initialize(Collection);
 	RequestHandler = NewObject<UCoreAPIHandler>();
+	FGameFuseErrorCatcher::Get().RegisterManager(this);
 }
 
 void UGameFuseManager::Deinitialize()
 {
+	FGameFuseErrorCatcher::Get().UnregisterManager(this);
 	// do some sort of specific cleanup of request handler?
 	RequestHandler = nullptr;
 	Super::Deinitialize();
@@ -225,6 +228,20 @@ FGuid UGameFuseManager::FetchServerTime(FGFApiCallback Callback)
 	// Note: GetServerTime doesn't require setup check as it's a utility endpoint
 	Callback.AddUObject(this, &UGameFuseManager::HandleGetServerTimeResponse);
 	return RequestHandler->GetServerTime(Callback);
+}
+
+#pragma endregion
+
+#pragma region Errors
+
+void UGameFuseManager::CatchErrors(const FString& Release, bool bCaptureLoggedErrors)
+{
+	FGameFuseErrorCatcher::Get().CatchErrors(Release, bCaptureLoggedErrors);
+}
+
+void UGameFuseManager::SendError(const FString& Message, const TMap<FString, FString>& Context)
+{
+	FGameFuseErrorCatcher::Get().Report(TEXT("error"), FString(), Message, FString(), true, Context);
 }
 
 #pragma endregion

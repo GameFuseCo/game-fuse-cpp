@@ -21,6 +21,8 @@ public class GameFuse : ModuleRules {
 				"Json",
 				"JsonUtilities",
 				"Engine",
+				"EngineSettings", // UGeneralProjectSettings (project version for error reports)
+				"Projects", // IPluginManager (plugin version for error reports)
 				"Slate",
 				"SlateCore",
 				"WebSockets" // multiplayer room sockets (IWebSocket)
