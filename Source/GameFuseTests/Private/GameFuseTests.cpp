@@ -1,3 +1,11 @@
+/**
+ *  Copyright (c) 2026 GameFuse
+ *  All rights reserved.
+ *
+ *  https://GameFuse.co/
+ *  https://github.com/GameFuseCo/game-fuse-cpp
+ */
+
 #include "GameFuseTests.h"
 
 #define LOCTEXT_NAMESPACE "FGameFuseTestsModule"

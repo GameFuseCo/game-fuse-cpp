@@ -1,3 +1,11 @@
+/**
+ *  Copyright (c) 2026 GameFuse
+ *  All rights reserved.
+ *
+ *  https://GameFuse.co/
+ *  https://github.com/GameFuseCo/game-fuse-cpp
+ */
+
 #include "Subsystems/GameFuseChat.h"
 #include "API/ChatAPIHandler.h"
 

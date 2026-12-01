@@ -14,7 +14,7 @@ Use GameFuse in your UnrealEngine project to easily add authenticaion, user data
  - After creating your account, add your first game and note the ID and API Token.
  - With this setup, you can now connect via your game client.  
  - [Download](https://github.com/GameFuseCo/game-fuse-cpp) the plugin source and unzip it, or get it from the [Fab Store](https://www.fab.com/listings/b541509e-d123-4785-b26e-ac2a3ed89ea1). Add it to your Unreal project as `Plugins/GameFuse` and enable it inside the engine.
- - The plugin (3.1.0) is built for Unreal Engine 5.4. The GitHub download is source code, so Unreal builds it when you open the project. You need Visual Studio (Windows) or Xcode (Mac) installed.
+ - The plugin (3.2.0) is built for Unreal Engine 5.4. The GitHub download is source code, so Unreal builds it when you open the project. You need Visual Studio (Windows) or Xcode (Mac) installed.
  - If you want to use it in C++, add `"GameFuse"` and `"Json"` to your `Project.Build.cs`.
  - Full docs: https://docs.gamefuse.co
 

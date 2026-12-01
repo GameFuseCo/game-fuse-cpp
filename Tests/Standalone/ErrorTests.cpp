@@ -38,7 +38,7 @@ UNIT_TEST("errors: event fields, defaults and length limits")
 	Fields.Stack = std::string(20000, 's');
 	Fields.bHandled = true;
 	Fields.Platform = "unreal";
-	Fields.Sdk = "game-fuse-cpp 3.1.0";
+	Fields.Sdk = "game-fuse-cpp 3.2.0";
 	Fields.Release = "1.0.3";
 	Fields.Os = std::string(250, 'o');
 	Fields.UserId = 4512;

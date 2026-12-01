@@ -1,3 +1,11 @@
+/**
+ *  Copyright (c) 2026 GameFuse
+ *  All rights reserved.
+ *
+ *  https://GameFuse.co/
+ *  https://github.com/GameFuseCo/game-fuse-cpp
+ */
+
 #include "API/APIRequestHandler.h"
 
 #include "Interfaces/IHttpResponse.h"

@@ -1,3 +1,11 @@
+/**
+ *  Copyright (c) 2026 GameFuse
+ *  All rights reserved.
+ *
+ *  https://GameFuse.co/
+ *  https://github.com/GameFuseCo/game-fuse-cpp
+ */
+
 #if WITH_AUTOMATION_TESTS
 #include "Library/GameFuseLog.h"
 #include "Misc/AutomationTest.h"

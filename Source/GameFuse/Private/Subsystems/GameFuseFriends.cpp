@@ -1,3 +1,11 @@
+/**
+ *  Copyright (c) 2026 GameFuse
+ *  All rights reserved.
+ *
+ *  https://GameFuse.co/
+ *  https://github.com/GameFuseCo/game-fuse-cpp
+ */
+
 #include "Subsystems/GameFuseFriends.h"
 #include "Library/GameFuseLog.h"
 #include "Subsystems/GameFuseUser.h"
