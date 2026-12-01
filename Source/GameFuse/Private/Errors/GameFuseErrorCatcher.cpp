@@ -60,6 +60,12 @@ bool IsSendingCategory(const FName& Category)
 	return Category == LogHttp || Category == LogSockets || Category == LogSSL || Category == LogCurl;
 }
 
+/** A frame line of a logged call stack (an ensure or a fatal error logs one Error line per frame). */
+bool IsCallstackLine(const TCHAR* Line)
+{
+	return FCString::Strstr(Line, TEXT("[Callstack]")) != nullptr;
+}
+
 /** First non-empty line of Text. */
 FString FirstLine(const FString& Text)
 {
@@ -112,6 +118,11 @@ void FGameFuseErrorCatcher::EnsureStarted()
 		OsText += TEXT(" ") + OsSubLabel.TrimStartAndEnd();
 	}
 	const FString ProjectVersion = GetDefault<UGeneralProjectSettings>()->ProjectVersion;
+#if PLATFORM_DESKTOP
+	const FString DeviceText = FPlatformMisc::GetCPUBrand().TrimStartAndEnd();
+#else
+	const FString DeviceText = FPlatformMisc::GetDeviceMakeAndModel().Replace(TEXT("|"), TEXT(" ")).TrimStartAndEnd(); // "Make|Model"
+#endif
 
 	FString Saved;
 	const bool bHaveSaved = FFileHelper::LoadFileToString(Saved, *QueuePath);
@@ -122,7 +133,7 @@ void FGameFuseErrorCatcher::EnsureStarted()
 			Release = ProjectVersion;
 		}
 		Os = OsText;
-		Device = FPlatformMisc::GetCPUBrand().TrimStartAndEnd();
+		Device = DeviceText;
 		if (bHaveSaved) {
 			// The queue left by the last run goes first, marked from_last_session.
 			Reporter.LoadSaved(GameFuseMPUnreal::ToStd(Saved), FPlatformTime::Seconds());
@@ -248,9 +259,15 @@ void FGameFuseErrorCatcher::Serialize(const TCHAR* V, ELogVerbosity::Type Verbos
 	if (bSending && GameFuseErrorCatcherDetail::IsSendingCategory(Category)) {
 		return; // caused by sending errors
 	}
+	if (Level == ELogVerbosity::Error && GameFuseErrorCatcherDetail::IsCallstackLine(V)) {
+		return; // one event per frame line would flood the queue
+	}
 	GameFuseErrorCatcherDetail::FInsideCatcher Guard;
 	const FString Message(V);
 	if (Level == ELogVerbosity::Error) {
+		if (Message.TrimStartAndEnd().IsEmpty()) {
+			return;
+		}
 		FScopeLock ScopeLock(&Lock);
 		Reporter.Add(MakeEventLocked(TEXT("error"), Category.ToString(), Message, FString(), false, TMap<FString, FString>()), FPlatformTime::Seconds());
 		return;
@@ -286,7 +303,7 @@ void FGameFuseErrorCatcher::OnSystemError()
 		// GErrorHist has no call stack (yet): walk this thread's stack ourselves.
 		static ANSICHAR StackText[16384];
 		StackText[0] = 0;
-		const int32 IgnoreCount = 0;
+		int32 IgnoreCount = 0; // (a variable, not a literal 0, so the int32 overload is chosen over the void* ProgramCounter one)
 		FPlatformStackWalk::StackWalkAndDump(StackText, sizeof(StackText), IgnoreCount);
 		Stack += TEXT("\n");
 		Stack += ANSI_TO_TCHAR(StackText);
@@ -412,23 +429,33 @@ void FGameFuseErrorCatcher::SendIfDue()
 		}
 	}
 	bSending = true;
+	const uint32 Serial = ++SendSerial;
 	const TSharedRef<IHttpRequest, ESPMode::ThreadSafe> Request = FHttpModule::Get().CreateRequest();
 	Request->SetURL(GameFuseErrorCatcherDetail::ErrorsUrl);
 	Request->SetVerb(TEXT("POST"));
 	Request->SetHeader(TEXT("Content-Type"), TEXT("application/json"));
 	Request->SetHeader(TEXT("Accept"), TEXT("application/json"));
-	Request->SetContent(TArray<uint8>(reinterpret_cast<const uint8*>(Body.data()), static_cast<int32>(Body.size())));
-	Request->OnProcessRequestComplete().BindLambda([](FHttpRequestPtr, FHttpResponsePtr Response, bool bConnected) {
+	Request->SetTimeout(20.0f);
+	TArray<uint8> Bytes;
+	Bytes.Append(reinterpret_cast<const uint8*>(Body.data()), static_cast<int32>(Body.size()));
+	Request->SetContent(MoveTemp(Bytes));
+	Request->OnProcessRequestComplete().BindLambda([Serial](FHttpRequestPtr, FHttpResponsePtr Response, bool bConnected) {
 		const int32 Status = (bConnected && Response.IsValid()) ? Response->GetResponseCode() : 0;
-		FGameFuseErrorCatcher::Get().OnSent(Status);
+		FGameFuseErrorCatcher::Get().OnSent(Serial, Status);
 	});
 	if (!Request->ProcessRequest()) {
-		OnSent(0);
+		// (Some engine versions also call the completion delegate for a request that did not
+		// start; the serial makes the second answer a no-op.)
+		OnSent(Serial, 0);
 	}
 }
 
-void FGameFuseErrorCatcher::OnSent(int32 Status)
+void FGameFuseErrorCatcher::OnSent(uint32 Serial, int32 Status)
 {
+	if (Serial != SendSerial) {
+		return; // a second answer for a request already handled
+	}
+	++SendSerial; // this request is answered: ignore any later call for it
 	GameFuseErrorCatcherDetail::FInsideCatcher Guard;
 	GameFuseErrors::EOutcome Outcome = GameFuseErrors::EOutcome::Keep;
 	{

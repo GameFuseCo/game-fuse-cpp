@@ -47,7 +47,10 @@ public:
 	void RegisterManager(UGameFuseManager* Manager);
 	void UnregisterManager(UGameFuseManager* Manager);
 
-	// FOutputDevice
+	// FOutputDevice (any thread; the redirector serializes calls into one device at a time unless
+	// CanBeUsedOnMultipleThreads, and leaves us out while the engine panics/crashes, where
+	// OnSystemError takes over).
+	using FOutputDevice::Serialize; // keep the (..., double Time) overload visible (-Woverloaded-virtual)
 	virtual void Serialize(const TCHAR* V, ELogVerbosity::Type Verbosity, const FName& Category) override;
 	virtual bool CanBeUsedOnAnyThread() const override { return true; }
 
@@ -61,7 +64,7 @@ private:
 	void RefreshFromManager();
 	void SaveIfDirty();
 	void SendIfDue();
-	void OnSent(int32 Status);
+	void OnSent(uint32 Serial, int32 Status);
 	void OnSystemError();
 	void OnExit();
 
@@ -88,10 +91,11 @@ private:
 	// Game thread only.
 	TWeakObjectPtr<UGameFuseManager> Manager;
 	FTSTicker::FDelegateHandle TickerHandle;
-	bool bStarted = false;
 	bool bHooked = false;
+	uint32 SendSerial = 0;                     // the request OnSent answers for
 	bool bMarkerChecked = false;
 
+	std::atomic<bool> bStarted{false};         // set on the game thread, read from any
 	std::atomic<bool> bCapturing{false};       // CatchErrors is on
 	std::atomic<bool> bCaptureLogged{false};   // also logged errors
 	std::atomic<bool> bSending{false};         // a request of ours is out
