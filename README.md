@@ -14,7 +14,7 @@ Use GameFuse in your UnrealEngine project to easily add authenticaion, user data
  - After creating your account, add your first game and note the ID and API Token.
  - With this setup, you can now connect via your game client.  
  - [Download](https://github.com/GameFuseCo/game-fuse-cpp) the plugin source and unzip it, or get it from the [Fab Store](https://www.fab.com/listings/b541509e-d123-4785-b26e-ac2a3ed89ea1). Add it to your Unreal project as `Plugins/GameFuse` and enable it inside the engine.
- - The plugin (3.2.0) is built for Unreal Engine 5.4. The GitHub download is source code, so Unreal builds it when you open the project. You need Visual Studio (Windows) or Xcode (Mac) installed.
+ - The plugin (3.3.0) supports Unreal Engine 5.6, 5.7 and 5.8. The GitHub download is source code, so Unreal builds it when you open the project. You need Visual Studio (Windows) or Xcode (Mac) installed.
  - If you want to use it in C++, add `"GameFuse"` and `"Json"` to your `Project.Build.cs`.
  - Full docs: https://docs.gamefuse.co
 
@@ -176,3 +176,7 @@ Tests/Standalone/run_tests.sh --unit    # unit tests only, no node needed
 The error catcher is built the same way: `Source/GameFuse/Private/Errors/Core/` is plain C++17 (the saved queue, flood limits, request bodies and what each server answer does) and is covered by the same standalone unit tests (`errors: ...`); `Source/GameFuse/Private/Errors/GameFuseErrorCatcher.cpp` hooks it into `GLog`, the crash handler, `FTSTicker` and `FHttpModule`.
 
 There are also Unreal automation tests for the core (`GameFuse.Multiplayer.Core.*` in the Session Frontend). The core the Unreal layer wraps is the code the standalone tests cover.
+
+## License
+
+MIT. Use it, change it, ship it, sell games with it; no permission needed. See [LICENSE](LICENSE). It comes as-is: GameFuse keeps it working with current engine versions as best it can, but a copy you download may fall behind newer engines or service changes over time.

@@ -1,7 +1,7 @@
 {
   "FileVersion": 3,
-  "Version": "0302000",
-  "VersionName": "3.2.0",
+  "Version": "0303000",
+  "VersionName": "3.3.0",
   "FriendlyName": "GameFuse",
   "Description": "GameFuse is a web service for game developers. Add sign-in, player data, leaderboards, an in-game store, friends, groups, chat, game rounds, realtime multiplayer and error logging, without setting up servers.",
   "Category": "CodePlugins",
@@ -11,7 +11,7 @@
   "MarketplaceURL": "https://www.fab.com/listings/b541509e-d123-4785-b26e-ac2a3ed89ea1",
   "FabURL": "com.epicgames.launcher://ue/Fab/product/b541509e-d123-4785-b26e-ac2a3ed89ea1",
   "SupportURL": "https://gamefuse.co/pages/faq",
-  "EngineVersion": "5.4.0",
+  "EngineVersion": "5.6.0",
   "CanContainContent": true,
   "Installed": false,
   "Modules": [

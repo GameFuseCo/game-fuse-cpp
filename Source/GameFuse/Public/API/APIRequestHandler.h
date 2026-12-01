@@ -1,6 +1,6 @@
 /**
  *  Copyright (c) 2026 GameFuse
- *  All rights reserved.
+ *  MIT License. See LICENSE in the plugin folder.
  *
  *  https://GameFuse.co/
  *  https://github.com/GameFuseCo/game-fuse-cpp
@@ -15,7 +15,7 @@
 
 #include "Library/GameFuseStructLibrary.h"
 
-#include "ApiRequestHandler.generated.h"
+#include "APIRequestHandler.generated.h"
 
 
 DECLARE_DYNAMIC_DELEGATE_OneParam(FGFSuccessCallback, bool, bSuccess);

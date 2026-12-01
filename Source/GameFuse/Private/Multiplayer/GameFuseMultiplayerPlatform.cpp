@@ -1,6 +1,6 @@
 /**
  *  Copyright (c) 2023-11-06 GameFuse
- *  All rights reserved.
+ *  MIT License. See LICENSE in the plugin folder.
  *
  *  https://GameFuse.co/
  *  https://github.com/GameFuseCo/game-fuse-cpp
@@ -431,8 +431,8 @@ GameFuseMP::Value FromJsonValue(const TSharedPtr<FJsonValue>& InValue)
 			GameFuseMP::Value Result = GameFuseMP::Value::MakeObject();
 			const TSharedPtr<FJsonObject>& Object = InValue->AsObject();
 			if (Object.IsValid()) {
-				for (const TPair<FString, TSharedPtr<FJsonValue>>& Pair : Object->Values) {
-					Result.Set(ToStd(Pair.Key), FromJsonValue(Pair.Value));
+				for (const auto& Pair : Object->Values) { // (auto: the key type is FString before UE 5.8, UE::FSharedString from 5.8)
+					Result.Set(ToStd(FString(*Pair.Key)), FromJsonValue(Pair.Value));
 				}
 			}
 			return Result;

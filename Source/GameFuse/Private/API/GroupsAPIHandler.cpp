@@ -1,6 +1,6 @@
 /**
  *  Copyright (c) 2026 GameFuse
- *  All rights reserved.
+ *  MIT License. See LICENSE in the plugin folder.
  *
  *  https://GameFuse.co/
  *  https://github.com/GameFuseCo/game-fuse-cpp
@@ -44,8 +44,8 @@ FGuid UGroupsAPIHandler::RequestToJoinGroup(int32 GroupId, const FGFUserData& Us
 	SetAuthHeader(UserData.AuthenticationToken);
 
 	TSharedPtr<FJsonObject> JsonObject = MakeShared<FJsonObject>();
-	JsonObject->SetNumberField("group_id", GroupId);
-	JsonObject->SetNumberField("user_id", UserData.Id);
+	JsonObject->SetNumberField(TEXT("group_id"), GroupId);
+	JsonObject->SetNumberField(TEXT("user_id"), UserData.Id);
 
 	return SendRequest("/group_connections", "POST", Callback, JsonObject);
 }
@@ -58,8 +58,8 @@ FGuid UGroupsAPIHandler::InviteGroupMember(int32 GroupId, int32 UserIdToInvite, 
 	SetAuthHeader(UserData.AuthenticationToken);
 
 	TSharedPtr<FJsonObject> JsonObject = MakeShared<FJsonObject>();
-	JsonObject->SetNumberField("group_id", GroupId);
-	JsonObject->SetNumberField("user_id", UserIdToInvite);
+	JsonObject->SetNumberField(TEXT("group_id"), GroupId);
+	JsonObject->SetNumberField(TEXT("user_id"), UserIdToInvite);
 
 	return SendRequest("/group_connections", "POST", Callback, JsonObject);
 }
@@ -117,7 +117,7 @@ FGuid UGroupsAPIHandler::JoinGroup(const int32 GroupId, const FGFUserData& UserD
 
 	const FString ApiEndpoint = FString::Printf(TEXT("/group_connections"));
 	TSharedPtr<FJsonObject> JsonObject = MakeShared<FJsonObject>();
-	JsonObject->SetNumberField("group_id", GroupId);
+	JsonObject->SetNumberField(TEXT("group_id"), GroupId);
 
 	return SendRequest(ApiEndpoint, "POST", Callback, JsonObject);
 }
@@ -131,7 +131,7 @@ FGuid UGroupsAPIHandler::LeaveGroup(const int32 GroupId, const FGFUserData& User
 
 	const FString ApiEndpoint = FString::Printf(TEXT("/group_connections/%d"), GroupId);
 	TSharedPtr<FJsonObject> JsonObject = MakeShared<FJsonObject>();
-	JsonObject->SetStringField("status", "declined");
+	JsonObject->SetStringField(TEXT("status"), TEXT("declined"));
 
 	return SendRequest(ApiEndpoint, "PUT", Callback, JsonObject);
 }
@@ -144,7 +144,7 @@ FGuid UGroupsAPIHandler::AddAdmin(const int32 GroupId, const int32 UserId, const
 	SetAuthHeader(UserData.AuthenticationToken);
 
 	TSharedPtr<FJsonObject> JsonObject = MakeShared<FJsonObject>();
-	JsonObject->SetNumberField("user_id", UserId);
+	JsonObject->SetNumberField(TEXT("user_id"), UserId);
 
 	const FString ApiEndpoint = FString::Printf(TEXT("/groups/%d/admins"), GroupId);
 	return SendRequest(ApiEndpoint, "POST", Callback, JsonObject);
@@ -245,12 +245,12 @@ FGuid UGroupsAPIHandler::RespondToGroupJoinRequest(const int32 ConnectionId, con
 
 	// Create the group_connection object
 	TSharedPtr<FJsonObject> GroupConnectionObject = MakeShared<FJsonObject>();
-	GroupConnectionObject->SetStringField("status", Status == EGFInviteRequestStatus::Accepted ? "accepted" : "declined");
-	GroupConnectionObject->SetStringField("action_type", "update");
+	GroupConnectionObject->SetStringField(TEXT("status"), Status == EGFInviteRequestStatus::Accepted ? TEXT("accepted") : TEXT("declined"));
+	GroupConnectionObject->SetStringField(TEXT("action_type"), TEXT("update"));
 
 	// Add the main objects
-	JsonObject->SetObjectField("group_connection", GroupConnectionObject);
-	JsonObject->SetStringField("connection_type", "invite");
+	JsonObject->SetObjectField(TEXT("group_connection"), GroupConnectionObject);
+	JsonObject->SetStringField(TEXT("connection_type"), TEXT("invite"));
 
 	return SendRequest(ApiEndpoint, "PUT", Callback, JsonObject);
 }

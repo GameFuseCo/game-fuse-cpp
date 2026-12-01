@@ -1,6 +1,6 @@
 /**
 *  Copyright (c) 2023-11-06 GameFuse
- *  All rights reserved.
+ *  MIT License. See LICENSE in the plugin folder.
  *
  *  https://GameFuse.co/
  *  https://github.com/GameFuseCo/game-fuse-cpp
@@ -38,7 +38,7 @@ FGuid UCoreAPIHandler::SendPasswordResetEmail(const FString& Email, const int Ga
 	const FString ApiEndpoint = FString::Printf(TEXT("/games/%d/forget_password?game_token=%s&game_id=%d")
 	                                            , GameID, *Token, GameID);
 	const TSharedPtr<FJsonObject> Body = MakeShared<FJsonObject>();
-	Body->SetStringField("email", Email);
+	Body->SetStringField(TEXT("email"), Email);
 
 	UE_LOG(LogGameFuse, Verbose, TEXT("Sending Static Request - Password Reset Email - %s "), *ApiEndpoint);
 	return SendRequest(ApiEndpoint, TEXT("GET"), Callback, Body);

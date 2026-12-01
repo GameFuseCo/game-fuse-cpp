@@ -1,6 +1,6 @@
 /**
  *  Copyright (c) 2026 GameFuse
- *  All rights reserved.
+ *  MIT License. See LICENSE in the plugin folder.
  *
  *  https://GameFuse.co/
  *  https://github.com/GameFuseCo/game-fuse-cpp
@@ -22,7 +22,7 @@ FGuid URoundsAPIHandler::CreateGameRound(const FGFUserData& UserData, const FGFG
 		UE_LOG(LogGameFuse, Error, TEXT("Failed to serialize game round data"));
 		return FGuid();
 	}
-	JsonObject->SetNumberField("game_user_id", UserData.Id);
+	JsonObject->SetNumberField(TEXT("game_user_id"), UserData.Id);
 
 	UE_LOG(LogGameFuse, Verbose, TEXT("Creating new game round"));
 	return SendRequest("/game_rounds", "POST", Callback, JsonObject);
@@ -53,7 +53,7 @@ FGuid URoundsAPIHandler::UpdateGameRound(const int32 RoundId, const FGFUserData&
 		return FGuid();
 	}
 	const FString ApiEndpoint = FString::Printf(TEXT("/game_rounds/%d"), RoundId);
-	JsonObject->SetNumberField("game_user_id", UserData.Id);
+	JsonObject->SetNumberField(TEXT("game_user_id"), UserData.Id);
 	UE_LOG(LogGameFuse, Verbose, TEXT("Updating game round with ID: %d"), RoundId);
 	return SendRequest(ApiEndpoint, "PUT", Callback, JsonObject);
 }

@@ -1,6 +1,6 @@
 /**
  *  Copyright (c) 2023-11-06 GameFuse
- *  All rights reserved.
+ *  MIT License. See LICENSE in the plugin folder.
  *
  *  https://GameFuse.co/
  *  https://github.com/GameFuseCo/game-fuse-cpp
@@ -18,37 +18,37 @@
 bool GameFuseUtilities::ConvertGameRoundToJson(const FGFGameRound& GameRound, const TSharedPtr<FJsonObject>& JsonObject)
 {
 	// required fields
-	JsonObject->SetNumberField("game_user_id", GameRound.GameUserId);
+	JsonObject->SetNumberField(TEXT("game_user_id"), GameRound.GameUserId);
 
 	if (GameRound.StartTime != FDateTime()) {
-		JsonObject->SetStringField("start_time", GameRound.StartTime.ToIso8601());
+		JsonObject->SetStringField(TEXT("start_time"), GameRound.StartTime.ToIso8601());
 	}
 	if (GameRound.EndTime != FDateTime()) {
-		JsonObject->SetStringField("end_time", GameRound.EndTime.ToIso8601());
+		JsonObject->SetStringField(TEXT("end_time"), GameRound.EndTime.ToIso8601());
 	}
 
-	JsonObject->SetNumberField("score", GameRound.Score);
+	JsonObject->SetNumberField(TEXT("score"), GameRound.Score);
 
 	if (GameRound.Place >= 0) {
-		JsonObject->SetNumberField("place", GameRound.Place);
+		JsonObject->SetNumberField(TEXT("place"), GameRound.Place);
 	}
 
 	if (!GameRound.GameType.IsEmpty()) {
-		JsonObject->SetStringField("game_type", GameRound.GameType);
+		JsonObject->SetStringField(TEXT("game_type"), GameRound.GameType);
 	} else { // special case since it's marked as not required, but the request will fail without it
 		UE_LOG(LogGameFuse, Warning, TEXT("GameRoundToJson: Missing required field 'game_type', adding default value"));
-		JsonObject->SetStringField("game_type", "default");
+		JsonObject->SetStringField(TEXT("game_type"), TEXT("default"));
 	}
 
 	if (GameRound.bMultiplayer) {
-		JsonObject->SetBoolField("multiplayer", GameRound.bMultiplayer);
+		JsonObject->SetBoolField(TEXT("multiplayer"), GameRound.bMultiplayer);
 	}
 	if (GameRound.MultiplayerGameRoundId >= 0) {
-		JsonObject->SetNumberField("multiplayer_game_round_id", GameRound.MultiplayerGameRoundId);
+		JsonObject->SetNumberField(TEXT("multiplayer_game_round_id"), GameRound.MultiplayerGameRoundId);
 	}
 
 	if (!GameRound.Metadata.IsEmpty()) {
-		JsonObject->SetObjectField("metadata", ConvertMapToJsonObject(GameRound.Metadata));
+		JsonObject->SetObjectField(TEXT("metadata"), ConvertMapToJsonObject(GameRound.Metadata));
 	}
 
 	return true;
@@ -56,13 +56,13 @@ bool GameFuseUtilities::ConvertGameRoundToJson(const FGFGameRound& GameRound, co
 
 bool GameFuseUtilities::ConvertGroupToJson(const FGFGroup& Group, const TSharedPtr<FJsonObject>& JsonObject)
 {
-	JsonObject->SetStringField("name", Group.Name);
-	JsonObject->SetStringField("group_type", Group.GroupType);
-	JsonObject->SetNumberField("max_group_size", Group.MaxGroupSize);
-	JsonObject->SetBoolField("can_auto_join", Group.bCanAutoJoin);
-	JsonObject->SetBoolField("is_invite_only", Group.bIsInviteOnly);
-	JsonObject->SetBoolField("searchable", Group.bSearchable);
-	JsonObject->SetBoolField("admins_only_can_create_attributes", Group.bAdminsOnlyCanCreateAttributes);
+	JsonObject->SetStringField(TEXT("name"), Group.Name);
+	JsonObject->SetStringField(TEXT("group_type"), Group.GroupType);
+	JsonObject->SetNumberField(TEXT("max_group_size"), Group.MaxGroupSize);
+	JsonObject->SetBoolField(TEXT("can_auto_join"), Group.bCanAutoJoin);
+	JsonObject->SetBoolField(TEXT("is_invite_only"), Group.bIsInviteOnly);
+	JsonObject->SetBoolField(TEXT("searchable"), Group.bSearchable);
+	JsonObject->SetBoolField(TEXT("admins_only_can_create_attributes"), Group.bAdminsOnlyCanCreateAttributes);
 
 	return true;
 }
@@ -74,18 +74,18 @@ bool GameFuseUtilities::ConvertMessageToJson(const FGFMessage& Message, const TS
 		return false;
 	}
 
-	JsonObject->SetStringField("text", Message.Text);
+	JsonObject->SetStringField(TEXT("text"), Message.Text);
 
 	if (Message.Id > 0) {
-		JsonObject->SetNumberField("id", Message.Id);
+		JsonObject->SetNumberField(TEXT("id"), Message.Id);
 	}
 
 	if (Message.UserId > 0) {
-		JsonObject->SetNumberField("user_id", Message.UserId);
+		JsonObject->SetNumberField(TEXT("user_id"), Message.UserId);
 	}
 
 	if (Message.CreatedAt != FDateTime()) {
-		JsonObject->SetStringField("created_at", Message.CreatedAt.ToIso8601());
+		JsonObject->SetStringField(TEXT("created_at"), Message.CreatedAt.ToIso8601());
 	}
 
 	if (!Message.ReadBy.IsEmpty()) {
@@ -93,10 +93,10 @@ bool GameFuseUtilities::ConvertMessageToJson(const FGFMessage& Message, const TS
 		for (const int32 UserId : Message.ReadBy) {
 			ReadByArray.Add(MakeShared<FJsonValueNumber>(UserId));
 		}
-		JsonObject->SetArrayField("read_by", ReadByArray);
+		JsonObject->SetArrayField(TEXT("read_by"), ReadByArray);
 	}
 
-	JsonObject->SetBoolField("read", Message.bRead);
+	JsonObject->SetBoolField(TEXT("read"), Message.bRead);
 
 	return true;
 }
@@ -109,11 +109,11 @@ bool GameFuseUtilities::ConvertChatToJson(const FGFChat& Chat, const TSharedPtr<
 	}
 
 	if (Chat.Id > 0) {
-		JsonObject->SetNumberField("id", Chat.Id);
+		JsonObject->SetNumberField(TEXT("id"), Chat.Id);
 	}
 
-	JsonObject->SetNumberField("creator_id", Chat.CreatorId);
-	JsonObject->SetStringField("creator_type", Chat.CreatorType);
+	JsonObject->SetNumberField(TEXT("creator_id"), Chat.CreatorId);
+	JsonObject->SetStringField(TEXT("creator_type"), Chat.CreatorType);
 
 	// Convert messages array
 	if (!Chat.Messages.IsEmpty()) {
@@ -124,7 +124,7 @@ bool GameFuseUtilities::ConvertChatToJson(const FGFChat& Chat, const TSharedPtr<
 				MessagesArray.Add(MakeShared<FJsonValueObject>(MessageObject));
 			}
 		}
-		JsonObject->SetArrayField("messages", MessagesArray);
+		JsonObject->SetArrayField(TEXT("messages"), MessagesArray);
 	}
 
 	// Convert participants array
@@ -132,13 +132,13 @@ bool GameFuseUtilities::ConvertChatToJson(const FGFChat& Chat, const TSharedPtr<
 		TArray<TSharedPtr<FJsonValue>> ParticipantsArray;
 		for (const FGFUserData& User : Chat.Participants) {
 			TSharedPtr<FJsonObject> UserObject = MakeShared<FJsonObject>();
-			UserObject->SetNumberField("id", User.Id);
-			UserObject->SetStringField("username", User.Username);
-			UserObject->SetNumberField("credits", User.Credits);
-			UserObject->SetNumberField("score", User.Score);
+			UserObject->SetNumberField(TEXT("id"), User.Id);
+			UserObject->SetStringField(TEXT("username"), User.Username);
+			UserObject->SetNumberField(TEXT("credits"), User.Credits);
+			UserObject->SetNumberField(TEXT("score"), User.Score);
 			ParticipantsArray.Add(MakeShared<FJsonValueObject>(UserObject));
 		}
-		JsonObject->SetArrayField("participants", ParticipantsArray);
+		JsonObject->SetArrayField(TEXT("participants"), ParticipantsArray);
 	}
 
 	return true;
@@ -1144,7 +1144,7 @@ bool GameFuseUtilities::ConvertJsonObjectToStringMap(const TSharedPtr<FJsonObjec
 		// assume the object is the map
 		for (const auto& Pair : JsonObject->Values) {
 			if (Pair.Value.IsValid() && Pair.Value->Type == EJson::String) {
-				InMap.Add(Pair.Key, Pair.Value->AsString());
+				InMap.Add(FString(*Pair.Key), Pair.Value->AsString()); // (FString(*Key): the key is an FString before UE 5.8 and a UE::FSharedString from 5.8)
 			}
 		}
 		return true;
@@ -1180,7 +1180,7 @@ bool GameFuseUtilities::ConvertJsonObjectToStringMap(const TSharedPtr<FJsonObjec
 
 			FString ValueStr;
 			if (Pair.Value->TryGetString(ValueStr)) {
-				InMap.Add(Pair.Key, ValueStr);
+				InMap.Add(FString(*Pair.Key), ValueStr);
 			}
 		}
 		return true;

@@ -1,6 +1,6 @@
 /**
 *  Copyright (c) 2023-11-06 GameFuse
- *  All rights reserved.
+ *  MIT License. See LICENSE in the plugin folder.
  *
  *  https://GameFuse.co/
  *  https://github.com/GameFuseCo/game-fuse-cpp
