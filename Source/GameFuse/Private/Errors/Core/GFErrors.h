@@ -3,7 +3,7 @@
  *  All rights reserved.
  *
  *  https://GameFuse.co/
- *  https://github.com/game-fuse/game-fuse-cpp
+ *  https://github.com/GameFuseCo/game-fuse-cpp
  */
 
 // GameFuse error catcher core: the saved queue, flood limits, request bodies and what to do

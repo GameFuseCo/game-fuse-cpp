@@ -3,7 +3,7 @@
  *  All rights reserved.
  *
  *  https://GameFuse.co/
- *  https://github.com/game-fuse/game-fuse-cpp
+ *  https://github.com/GameFuseCo/game-fuse-cpp
  */
 
 // The multiplayer core's platform interfaces implemented with Unreal: FHttpModule for HTTP,

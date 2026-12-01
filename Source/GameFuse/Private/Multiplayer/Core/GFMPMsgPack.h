@@ -3,7 +3,7 @@
  *  All rights reserved.
  *
  *  https://GameFuse.co/
- *  https://github.com/game-fuse/game-fuse-cpp
+ *  https://github.com/GameFuseCo/game-fuse-cpp
  */
 
 // GameFuse Multiplayer core: MessagePack, enough to round-trip JSON-like values with the
