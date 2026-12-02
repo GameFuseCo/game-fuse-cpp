@@ -21,8 +21,10 @@
       "LoadingPhase": "Default",
       "PlatformAllowList": [
         "Win64",
+        "Mac",
         "Linux",
-        "Mac"
+        "IOS",
+        "Android"
       ]
     },
     {
