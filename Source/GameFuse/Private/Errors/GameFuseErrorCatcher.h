@@ -21,6 +21,7 @@
 #include "Containers/Ticker.h"
 #include "HAL/CriticalSection.h"
 #include "Misc/OutputDevice.h"
+#include "UObject/WeakObjectPtr.h"
 #include "UObject/WeakObjectPtrTemplates.h"
 
 #include <atomic>

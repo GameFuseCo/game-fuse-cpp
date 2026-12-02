@@ -28,7 +28,7 @@ Use GameFuse in your UnrealEngine project to easily add authenticaion, user data
 
 
  *  Copyright (c) 2023-11-06 GameFuse
- *  All rights reserved.
+ *  MIT License. See LICENSE.
  
 
 ## Catch errors
