@@ -277,7 +277,7 @@ void GameFuseLeaderboard::Define()
 																  GameFuseUser->AddLeaderboardEntry(LeaderboardName1, Score1, Metadata, AddCallback1)));
 
 				// Verify first entry was added
-				ADD_LATENT_AUTOMATION_COMMAND(FFunctionLatentCommand([this, LeaderboardName1, LeaderboardName2, Score1, Metadata]() -> bool {
+				ADD_LATENT_AUTOMATION_COMMAND(FFunctionLatentCommand([this, LeaderboardName1, LeaderboardName2, Score1, Score2, Metadata]() -> bool {
 					FGFLeaderboardEntriesCallback VerifyFirstCallback;
 					VerifyFirstCallback.BindLambda([this, Score1](bool bSuccess, const TArray<FGFLeaderboardEntry>& Entries) {
 						AddInfo("ClearSpecificEntry 2 :: Fetch After First Add");
@@ -304,7 +304,7 @@ void GameFuseLeaderboard::Define()
 						return true;
 					}));
 
-					ADD_LATENT_AUTOMATION_COMMAND(FFunctionLatentCommand([this, LeaderboardName1, LeaderboardName2, Score2, Metadata]() -> bool {
+					ADD_LATENT_AUTOMATION_COMMAND(FFunctionLatentCommand([this, LeaderboardName1, LeaderboardName2, Score1, Score2, Metadata]() -> bool {
 						FGFInternalSuccessCallback AddCallback2;
 						AddCallback2.AddLambda([this](bool bSuccess) {
 							AddInfo("ClearSpecificEntry 2 :: Add Second Entry");
@@ -338,7 +338,7 @@ void GameFuseLeaderboard::Define()
 							ADD_LATENT_AUTOMATION_COMMAND(FWaitForFGFResponse(GameFuseUser->GetRequestHandler(),
 																			  GameFuseUser->FetchMyLeaderboardEntries(10, true, VerifyBothCallback)));
 
-							ADD_LATENT_AUTOMATION_COMMAND(FFunctionLatentCommand([this, LeaderboardName1]() -> bool {
+							ADD_LATENT_AUTOMATION_COMMAND(FFunctionLatentCommand([this, LeaderboardName1, Score2]() -> bool {
 								FGFInternalSuccessCallback ClearCallback;
 								ClearCallback.AddLambda([this](bool bSuccess) {
 									AddInfo("ClearSpecificEntry 3 :: Clear First Entry");

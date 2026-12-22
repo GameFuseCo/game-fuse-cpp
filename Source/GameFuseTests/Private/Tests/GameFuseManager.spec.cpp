@@ -92,9 +92,9 @@ void GameFuseManagerSpec::Define()
 						TestTrue("GetServerTime should be successful", Response.bSuccess);
 						
 						if (Response.bSuccess) {
-							const FGFGameData& GameData = GameFuseManager->GetGameData();
-							TestFalse("Server time should not be empty", GameData.ServerTime.IsEmpty());
-							AddInfo(FString::Printf(TEXT("Server time received: %s"), *GameData.ServerTime));
+							const FGFGameData& Fetched = GameFuseManager->GetGameData();
+							TestFalse("Server time should not be empty", Fetched.ServerTime.IsEmpty());
+							AddInfo(FString::Printf(TEXT("Server time received: %s"), *Fetched.ServerTime));
 						}
 					});
 

@@ -84,18 +84,18 @@ void GameFuseUserSpec::Define()
 		It("signs in a user", [this] {
 			ADD_LATENT_AUTOMATION_COMMAND(FFunctionLatentCommand([this]() -> bool {
 				FGFUserDataCallback SignInCallback;
-				SignInCallback.BindLambda([this](bool bSuccess, const FGFUserData& UserData) {
+				SignInCallback.BindLambda([this](bool bSuccess, const FGFUserData& Result) {
 					AddInfo("SignIn :: Verify Response");
 					if (!bSuccess) {
 						AddErrorIfFalse(bSuccess, TEXT("Sign in request failed"));
 						return;
 					}
-					TestTrue("User data is valid", UserData.Id > 0);
-					TestEqual("Username matches", UserData.Username, UserData.Username);
+					TestTrue("User data is valid", Result.Id > 0);
+					TestEqual("Username matches", Result.Username, Result.Username);
 					TestTrue("User is signed in", GameFuseUser->IsSignedIn());
-					TestEqual("Internal last fetched user data matches", GameFuseUser->GetCurrentUserData().Id, UserData.Id);
-					TestEqual("Internal current user data matches", GameFuseUser->GetCurrentUserData().Id, UserData.Id);
-					TestEqual("Internal username matches", GameFuseUser->GetUsername(), UserData.Username);
+					TestEqual("Internal last fetched user data matches", GameFuseUser->GetCurrentUserData().Id, Result.Id);
+					TestEqual("Internal current user data matches", GameFuseUser->GetCurrentUserData().Id, Result.Id);
+					TestEqual("Internal username matches", GameFuseUser->GetUsername(), Result.Username);
 					TestTrue("Authentication token is valid", !GameFuseUser->GetAuthenticationToken().IsEmpty());
 				});
 
@@ -159,12 +159,12 @@ void GameFuseUserSpec::Define()
 		It("adds credits to user", [this]() {
 			ADD_LATENT_AUTOMATION_COMMAND(FFunctionLatentCommand([this]() -> bool {
 				FGFUserDataCallback AddCreditsCallback;
-				AddCreditsCallback.BindLambda([this](bool bSuccess, const FGFUserData& UserData) {
+				AddCreditsCallback.BindLambda([this](bool bSuccess, const FGFUserData& Result) {
 					AddInfo("AddCredits 1 :: Verify Credits Added");
 					AddErrorIfFalse(bSuccess, TEXT("Add credits request failed"));
 					TestTrue("Add credits request succeeded", bSuccess);
 					if (bSuccess) {
-						TestEqual("Credits were updated", UserData.Credits, 100);
+						TestEqual("Credits were updated", Result.Credits, 100);
 						TestEqual("Internal credits match", GameFuseUser->GetCredits(), 100);
 					}
 				});
@@ -180,12 +180,12 @@ void GameFuseUserSpec::Define()
 		It("sets credits for user", [this]() {
 			ADD_LATENT_AUTOMATION_COMMAND(FFunctionLatentCommand([this]() -> bool {
 				FGFUserDataCallback SetCreditsCallback;
-				SetCreditsCallback.BindLambda([this](bool bSuccess, const FGFUserData& UserData) {
+				SetCreditsCallback.BindLambda([this](bool bSuccess, const FGFUserData& Result) {
 					AddInfo("SetCredits 1 :: Verify Credits Set");
 					AddErrorIfFalse(bSuccess, TEXT("Set credits request failed"));
 					TestTrue("Set credits request succeeded", bSuccess);
 					if (bSuccess) {
-						TestEqual("Credits were set", UserData.Credits, 200);
+						TestEqual("Credits were set", Result.Credits, 200);
 						TestEqual("Internal credits match", GameFuseUser->GetCredits(), 200);
 					}
 				});
@@ -210,15 +210,15 @@ void GameFuseUserSpec::Define()
 			// Add credits and purchase item with proper validation
 			ADD_LATENT_AUTOMATION_COMMAND(FFunctionLatentCommand([this, TestStoreItem]() -> bool {
 				FGFUserDataCallback AddCreditsCallback;
-				AddCreditsCallback.BindLambda([this](bool bSuccess, const FGFUserData& UserData) {
+				AddCreditsCallback.BindLambda([this](bool bSuccess, const FGFUserData& Result) {
 					AddInfo("BuyStoreItem 1 :: Add Credits");
 					AddErrorIfFalse(bSuccess, "Add credits request failed");
 					if (!bSuccess) {
 						TestFalse("Add credits failed unexpectedly", true);
 						return;
 					}
-					TestEqual("Credits were added", UserData.Credits, 200);
-					TestTrue("User data is valid after credits update", UserData.Id > 0);
+					TestEqual("Credits were added", Result.Credits, 200);
+					TestTrue("User data is valid after credits update", Result.Id > 0);
 				});
 
 				ADD_LATENT_AUTOMATION_COMMAND(FWaitForFGFResponse(GameFuseUser->GetRequestHandler(),
@@ -758,7 +758,7 @@ void GameFuseUserSpec::Define()
 					// Sign in as second user and fetch attributes from first user
 					ADD_LATENT_AUTOMATION_COMMAND(FFunctionLatentCommand([this]() -> bool {
 						FGFUserDataCallback SignInCallback;
-						SignInCallback.BindLambda([this](bool bSuccess, const FGFUserData& UserData) {
+						SignInCallback.BindLambda([this](bool bSuccess, const FGFUserData& Result) {
 							AddInfo("FetchUserAttributes 3 :: Sign In Second User");
 							TestTrue("Second user sign in succeeded", bSuccess);
 							if (!bSuccess) {
@@ -840,7 +840,7 @@ void GameFuseUserSpec::Define()
 					// Sign in as second user
 					ADD_LATENT_AUTOMATION_COMMAND(FFunctionLatentCommand([this]() -> bool {
 						FGFUserDataCallback SignInCallback;
-						SignInCallback.BindLambda([this](bool bSuccess, const FGFUserData& UserData) {
+						SignInCallback.BindLambda([this](bool bSuccess, const FGFUserData& Result) {
 							AddInfo("FetchUserLeaderboard 3 :: Sign In Second User");
 							TestTrue("Second user sign in succeeded", bSuccess);
 							if (!bSuccess) {
@@ -898,14 +898,14 @@ void GameFuseUserSpec::Define()
 				// Add credits and purchase item for first user
 				ADD_LATENT_AUTOMATION_COMMAND(FFunctionLatentCommand([this, TestStoreItem]() -> bool {
 					FGFUserDataCallback AddCreditsCallback;
-					AddCreditsCallback.BindLambda([this](bool bSuccess, const FGFUserData& UserData) {
+					AddCreditsCallback.BindLambda([this](bool bSuccess, const FGFUserData& Result) {
 						AddInfo("FetchUserStoreItems 1 :: Add Credits");
 						TestTrue("Add credits request succeeded", bSuccess);
 						if (!bSuccess) {
 							AddError(TEXT("Failed to add credits"));
 							return;
 						}
-						TestEqual("Credits were added", UserData.Credits, 200);
+						TestEqual("Credits were added", Result.Credits, 200);
 					});
 
 					ADD_LATENT_AUTOMATION_COMMAND(FWaitForFGFResponse(GameFuseUser->GetRequestHandler(),
@@ -944,7 +944,7 @@ void GameFuseUserSpec::Define()
 							// Sign in as second user
 							ADD_LATENT_AUTOMATION_COMMAND(FFunctionLatentCommand([this]() -> bool {
 								FGFUserDataCallback SignInCallback;
-								SignInCallback.BindLambda([this](bool bSuccess, const FGFUserData& UserData) {
+								SignInCallback.BindLambda([this](bool bSuccess, const FGFUserData& Result) {
 									AddInfo("FetchUserStoreItems 4 :: Sign In Second User");
 									TestTrue("Second user sign in succeeded", bSuccess);
 									if (!bSuccess) {
