@@ -17,6 +17,10 @@
 
 #include "Multiplayer/GameFuseMultiplayerPlatform.h"
 
+#if PLATFORM_APPLE
+#include <CoreFoundation/CoreFoundation.h>
+#endif
+
 namespace GameFuseFilesUnreal {
 
 // (A named namespace rather than an anonymous one, so unity builds cannot collide it with another file's helpers.)
@@ -76,17 +80,41 @@ public:
 		return true;
 	}
 
+	// On iPhone, iPad and Mac the Saved folder is backed up (iCloud, Time Machine). Apple asks that files an
+	// app can download again are kept out of the backup, so each file written here is marked.
+	static void KeepOutOfBackup(const FString& File)
+	{
+#if PLATFORM_APPLE
+		const FString Real = IFileManager::Get().ConvertToAbsolutePathForExternalAppForWrite(*File);
+		CFStringRef Path = FPlatformString::TCHARToCFString(*Real);
+		if (CFURLRef Url = CFURLCreateWithFileSystemPath(nullptr, Path, kCFURLPOSIXPathStyle, false)) {
+			CFURLSetResourcePropertyForKey(Url, kCFURLIsExcludedFromBackupKey, kCFBooleanTrue, nullptr);
+			CFRelease(Url);
+		}
+		CFRelease(Path);
+#endif
+	}
+
 	virtual bool Write(const std::string& FullPath, const std::string& Bytes) override
 	{
 		const TArrayView64<const uint8> View(reinterpret_cast<const uint8*>(Bytes.data()), static_cast<int64>(Bytes.size()));
-		return FFileHelper::SaveArrayToFile(View, *ToFString(FullPath));
+		const FString Target = ToFString(FullPath);
+		if (!FFileHelper::SaveArrayToFile(View, *Target)) {
+			return false;
+		}
+		KeepOutOfBackup(Target);
+		return true;
 	}
 
 	virtual bool Move(const std::string& From, const std::string& To) override
 	{
 		const FString Target = ToFString(To);
 		IFileManager::Get().MakeDirectory(*FPaths::GetPath(Target), true);
-		return IFileManager::Get().Move(*Target, *ToFString(From), true, true);
+		if (!IFileManager::Get().Move(*Target, *ToFString(From), true, true)) {
+			return false;
+		}
+		KeepOutOfBackup(Target);
+		return true;
 	}
 
 	virtual bool Delete(const std::string& FullPath) override

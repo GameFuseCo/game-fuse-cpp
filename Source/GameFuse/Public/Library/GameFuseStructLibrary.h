@@ -443,7 +443,7 @@ struct GAMEFUSE_API FGFFileResult
 	UPROPERTY(BlueprintReadOnly, Category = "GameFuse|Files")
 	TArray<uint8> Bytes;
 
-	/** Full path of the copy on the device, or empty when no copy was kept */
+	/** Where the copy on the device is, for Unreal's own file calls (FFileHelper, Import File as Texture 2D); empty when no copy was kept. On Android and iOS it is Unreal's short form (../../../Game/Saved/...); for code outside Unreal turn it into the real path with IFileManager::Get().ConvertToAbsolutePathForExternalAppForRead. */
 	UPROPERTY(BlueprintReadOnly, Category = "GameFuse|Files")
 	FString LocalPath;
 
