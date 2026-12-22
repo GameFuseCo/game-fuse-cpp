@@ -1,7 +1,7 @@
 {
   "FileVersion": 3,
-  "Version": "0305000",
-  "VersionName": "3.5.0",
+  "Version": "0305001",
+  "VersionName": "3.5.1",
   "FriendlyName": "GameFuse",
   "Description": "GameFuse is a web service for game developers. Add sign-in, player data, leaderboards, an in-game store, friends, groups, chat, game rounds, realtime multiplayer and error logging, without setting up servers.",
   "Category": "CodePlugins",

@@ -734,9 +734,9 @@ bool GameFuseUtilities::ConvertJsonToGameRound(FGFGameRound& InGameRound, const 
 	JsonObject->TryGetNumberField(TEXT("multiplayer_game_round_id"), InGameRound.MultiplayerGameRoundId);
 
 	if (InGameRound.MultiplayerGameRoundId > 0) {
-		const TArray<TSharedPtr<FJsonValue>>* RankingArray;
-		JsonObject->TryGetArrayField(TEXT("rankings"), RankingArray);
-		if (!ConvertJsonArrayToGameRoundRankings(RankingArray, InGameRound.Rankings)) {
+		// A list of rounds carries no rankings; only one round read on its own does
+		const TArray<TSharedPtr<FJsonValue>>* RankingArray = nullptr;
+		if (JsonObject->TryGetArrayField(TEXT("rankings"), RankingArray) && RankingArray && !ConvertJsonArrayToGameRoundRankings(RankingArray, InGameRound.Rankings)) {
 			UE_LOG(LogGameFuse, Warning, TEXT("ConvertJsonToGameRound: Failed to convert rankings to array"));
 			return false;
 		}
@@ -749,9 +749,12 @@ bool GameFuseUtilities::ConvertJsonToGameRound(FGFGameRound& InGameRound, const 
 bool GameFuseUtilities::ConvertJsonArrayToGameRoundRankings(const TArray<TSharedPtr<FJsonValue>>* JsonRankings,
 															TArray<FGFGameRoundRanking>& OutRankings)
 {
+	if (!JsonRankings) {
+		return true;
+	}
 	for (const auto& JsonRanking : *JsonRankings) {
-		const TSharedPtr<FJsonObject>* RankingObj;
-		if (JsonRanking->TryGetObject(RankingObj)) {
+		const TSharedPtr<FJsonObject>* RankingObj = nullptr;
+		if (JsonRanking.IsValid() && JsonRanking->TryGetObject(RankingObj)) {
 			FGFGameRoundRanking Ranking;
 
 			if (!(*RankingObj)->TryGetNumberField(TEXT("place"), Ranking.Place)) {

@@ -4,6 +4,7 @@ Use GameFuse in your UnrealEngine project to easily add authenticaion, user data
 
 ## What's new
 
+- **3.5.1:** `LeaveGroup` works (it called the wrong address), reading a player's multiplayer game rounds no longer crashes the game, and `GetCredits()` is right straight after `PurchaseStoreItem` and `RemoveStoreItem`.
 - **3.5.0, fixes from building a test game on three engines:**
   - **Why a call failed:** `GetLastError()` and `GetLastErrorCode()` on every subsystem (`UGameFuseManager`, `UGameFuseUser`, `UGameFuseRounds`, `UGameFuseFriends`, `UGameFuseGroups`, `UGameFuseChat`; Blueprint nodes **Get Last Error** and **Get Last Error Code**) give the server's words for the last failed request, for example `Invalid email or password`, and its HTTP code. Read them inside the callback that got an empty result or `false`.
   - **Groups:** `JoinGroup` works (it now tells the server which player is joining). `FetchMyGroups` reads the answer of `GET /user/groups`.
@@ -23,7 +24,7 @@ Use GameFuse in your UnrealEngine project to easily add authenticaion, user data
  - After creating your account, add your first game and note the ID and API Token.
  - With this setup, you can now connect via your game client.  
  - [Download](https://github.com/GameFuseCo/game-fuse-cpp) the plugin source and unzip it, or get it from the [Fab Store](https://www.fab.com/listings/b541509e-d123-4785-b26e-ac2a3ed89ea1). Add it to your Unreal project as `Plugins/GameFuse` and enable it inside the engine.
- - The plugin (3.5.0) supports Unreal Engine 5.6, 5.7 and 5.8. The GitHub download is source code, so Unreal builds it when you open the project. You need Visual Studio (Windows) or Xcode (Mac) installed.
+ - The plugin (3.5.1) supports Unreal Engine 5.6, 5.7 and 5.8. The GitHub download is source code, so Unreal builds it when you open the project. You need Visual Studio (Windows) or Xcode (Mac) installed.
  - If you want to use it in C++, add `"GameFuse"` and `"Json"` to your `Project.Build.cs`.
  - Full docs: https://docs.gamefuse.co
 

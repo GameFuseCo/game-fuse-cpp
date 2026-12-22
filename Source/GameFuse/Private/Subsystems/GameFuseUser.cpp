@@ -814,6 +814,15 @@ void UGameFuseUser::HandleStoreItemsResponse(FGFAPIResponse Response)
 
 	// Update stored items and execute callback
 	PurchasedStoreItems = NewStoreItems;
+	// Buying or removing an item changes the player's credits, and the answer carries the new amount
+	{
+		TSharedPtr<FJsonObject> Answer;
+		const TSharedRef<TJsonReader<>> Reader = TJsonReaderFactory<>::Create(Response.ResponseStr);
+		int32 NewCredits = 0;
+		if (FJsonSerializer::Deserialize(Reader, Answer) && Answer.IsValid() && Answer->TryGetNumberField(TEXT("credits"), NewCredits)) {
+			CurrentUserData.Credits = NewCredits;
+		}
+	}
 	if (StoreItemsCallbacks.Contains(Response.RequestId)) {
 		StoreItemsCallbacks[Response.RequestId].Execute(true, NewStoreItems);
 		StoreItemsCallbacks.Remove(Response.RequestId);

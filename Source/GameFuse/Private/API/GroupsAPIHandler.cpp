@@ -131,11 +131,10 @@ FGuid UGroupsAPIHandler::LeaveGroup(const int32 GroupId, const FGFUserData& User
 	}
 	SetAuthHeader(UserData.AuthenticationToken);
 
-	const FString ApiEndpoint = FString::Printf(TEXT("/group_connections/%d"), GroupId);
-	TSharedPtr<FJsonObject> JsonObject = MakeShared<FJsonObject>();
-	JsonObject->SetStringField(TEXT("status"), TEXT("declined"));
+	// DELETE /group_connections/leave/{group id}: the signed-in player leaves the group
+	const FString ApiEndpoint = FString::Printf(TEXT("/group_connections/leave/%d"), GroupId);
 
-	return SendRequest(ApiEndpoint, "PUT", Callback, JsonObject);
+	return SendRequest(ApiEndpoint, "DELETE", Callback);
 }
 
 FGuid UGroupsAPIHandler::AddAdmin(const int32 GroupId, const int32 UserId, const FGFUserData& UserData, const FGFApiCallback& Callback)
