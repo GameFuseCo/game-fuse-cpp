@@ -23,7 +23,19 @@
 #include "Library/GameFuseStructLibrary.h"
 #include "API/CoreAPIHandler.h"
 
+#include <memory>
+
 #include "GameFuseManager.generated.h"
+
+namespace GameFuseFiles {
+class FDownloader;
+}
+
+/** C++ callback for DownloadFile */
+DECLARE_DELEGATE_OneParam(FGFFileCallback, const FGFFileResult& /*Result*/);
+
+/** Blueprint callback for Download File */
+DECLARE_DYNAMIC_DELEGATE_OneParam(FBP_GFFileCallback, const FGFFileResult&, Result);
 
 /**
  * Core subsystem for connecting to the GameFuse server
@@ -210,9 +222,59 @@ public:
 	UFUNCTION(BlueprintCallable, DisplayName = "Send Error", Category = "GameFuse | Errors", meta = (AutoCreateRefTerm = "Context"))
 	static void SendError(const FString& Message, const TMap<FString, FString>& Context);
 
+	/**
+	 * DO NOT USE FROM C++
+	 * Downloads one of the game files uploaded in the Files tab of the GameFuse dashboard. Needs SetUpGame.
+	 * @param Path The file's path, like maps/forest.png.
+	 * @param bSaveToDevice Keep a copy on the device. The next call only downloads again when the file changed, and uses the copy when offline.
+	 * @param Callback Called once with the result (Bytes, Local Path, From Device, Success, Error).
+	 */
+	UFUNCTION(BlueprintCallable, DisplayName = "Download File", Category = "GameFuse | Files")
+	void BP_DownloadFile(const FString& Path, bool bSaveToDevice, const FBP_GFFileCallback& Callback);
+
+	/**
+	 * Downloads one of the game files uploaded in the Files tab of the GameFuse dashboard. Needs SetUpGame.
+	 *
+	 * bSaveToDevice false: the bytes come back in memory and nothing is written.
+	 * bSaveToDevice true: a copy is kept in <ProjectSavedDir>/GameFuse/Files/<game id>/<path>. If there already
+	 * is one, the server is only asked whether the file changed, and the copy is returned when it did not
+	 * (Result.bFromDevice). The copy is also returned when the server cannot be reached.
+	 *
+	 * The copy is read and written on the game thread.
+	 * @param Path The file's path, like maps/forest.png. Paths with "..", a backslash, a slash at the start or end or an empty part are refused.
+	 * @param bSaveToDevice Keep a copy on the device.
+	 * @param Callback Called once with the result; it may be called before DownloadFile returns when the call cannot start.
+	 */
+	void DownloadFile(const FString& Path, bool bSaveToDevice, FGFFileCallback Callback);
+
+	/** Whether Download File has kept a copy of this file on the device. */
+	UFUNCTION(BlueprintPure, DisplayName = "Is File On Device", Category = "GameFuse | Files")
+	bool IsFileOnDevice(const FString& Path);
+
+	/** Deletes the copy of one file from the device. True when there is no copy afterwards. */
+	UFUNCTION(BlueprintCallable, DisplayName = "Delete File From Device", Category = "GameFuse | Files")
+	bool DeleteFileFromDevice(const FString& Path);
+
+	/** Deletes every copy Download File has kept on the device for this game. True when none are left. */
+	UFUNCTION(BlueprintCallable, DisplayName = "Clear Files On Device", Category = "GameFuse | Files")
+	bool ClearFilesOnDevice();
+
+	/**
+	 * The full address of a game file with the file key on the end (?key=), for things that load from
+	 * an address themselves, like a media player. Empty before SetUpGame or for a path that is refused.
+	 */
+	UFUNCTION(BlueprintPure, DisplayName = "Get File Url", Category = "GameFuse | Files")
+	FString GetFileUrl(const FString& Path);
+
 private:
 
 	FGFGameData GameData;
+
+	/** Game files: the address and file key from SetUpGame, and the copies on the device. */
+	std::shared_ptr<GameFuseFiles::FDownloader> Files;
+
+	/** Gives Files the game, files address and file key (empty ones clear it). */
+	void SetFilesGame(const FString& FilesUrl, const FString& FilesKey);
 
 	TArray<FGFStoreItem> StoreItems;
 	TMap<FString, FGFLeaderboard> Leaderboards;

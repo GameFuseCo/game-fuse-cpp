@@ -5,6 +5,7 @@ Use GameFuse in your UnrealEngine project to easily add authenticaion, user data
 ## What's new
 
 - **Realtime multiplayer for Unreal:** the `UGameFuseMultiplayer` subsystem and `UGameFuseRoom` cover matchmaking queues, private rooms with a 6-character code, messages both ways and reconnecting after a drop, from C++ or Blueprints. They use the engine's own `HTTP`, `WebSockets` and `Json` modules. See [Multiplayer](#multiplayer) below and the [Unreal C++ client docs](https://docs.gamefuse.co/Multiplayer/unreal%20c%2B%2B%20client/).
+- **Game files:** `DownloadFile` on `UGameFuseManager` (Blueprint node **Download File**) downloads a file you uploaded in the Files tab of the dashboard, in memory or keeping a copy on the device that is only downloaded again when it changes. See [Game files](#game-files).
 - **Catch errors:** one line, `UGameFuseManager::CatchErrors()` (Blueprint node **Catch Errors**), sends your game's logged errors, fatal errors and crashes to the Errors tab of the GameFuse dashboard. See [Catch errors](#catch-errors).
 - **AI coding tools (MCP):** connect Claude Code, Cursor and others to your GameFuse games. See [AI coding tools (MCP)](#ai-coding-tools-mcp).
 - **Docs:** everything is at https://docs.gamefuse.co.
@@ -14,7 +15,7 @@ Use GameFuse in your UnrealEngine project to easily add authenticaion, user data
  - After creating your account, add your first game and note the ID and API Token.
  - With this setup, you can now connect via your game client.  
  - [Download](https://github.com/GameFuseCo/game-fuse-cpp) the plugin source and unzip it, or get it from the [Fab Store](https://www.fab.com/listings/b541509e-d123-4785-b26e-ac2a3ed89ea1). Add it to your Unreal project as `Plugins/GameFuse` and enable it inside the engine.
- - The plugin (3.3.0) supports Unreal Engine 5.6, 5.7 and 5.8. The GitHub download is source code, so Unreal builds it when you open the project. You need Visual Studio (Windows) or Xcode (Mac) installed.
+ - The plugin (3.4.0) supports Unreal Engine 5.6, 5.7 and 5.8. The GitHub download is source code, so Unreal builds it when you open the project. You need Visual Studio (Windows) or Xcode (Mac) installed.
  - If you want to use it in C++, add `"GameFuse"` and `"Json"` to your `Project.Build.cs`.
  - Full docs: https://docs.gamefuse.co
 
@@ -56,6 +57,57 @@ What is caught:
 - on desktop builds (not in the editor), a game that did not close cleanly last time (killed, hung, power loss): one `crash` event, "The game closed unexpectedly last time".
 
 Every event carries the platform (`unreal`), the plugin version, your release (the `Release` you pass, or Project Settings > Description > Project Version), the OS, the CPU, the signed-in GameFuse player's id and the current map. Events are saved first to `Saved/GameFuse/PendingErrors.json` (at most 50), then sent in batches about 2 seconds later; what is left when the game closes or crashes is sent on the next start. At most 30 events a minute are sent, and the same error at most 5 times a minute. If the server is busy or unreachable the events stay saved for later. The catcher never reports errors caused by sending errors, and swallows its own failures.
+
+## Game files
+
+Game files are big files your game downloads while it runs (map backgrounds, music, models), kept outside the build. You upload them in the **Files** tab of your game on the GameFuse dashboard or with `gamefuse files upload`; a game can only download them. They are not public: each download sends your game's **file key** (`gfk_...`). `SetUpGame` gets the files address and the file key for you, so call it first. Docs: https://docs.gamefuse.co/Game%20Files/loading%20files%20in%20your%20game/
+
+C++, in memory (nothing is written to the device):
+
+```cpp
+#include "Subsystems/GameFuseManager.h"
+#include "ImageUtils.h"
+
+void AMapLoader::LoadBackground(const FString& MapName)
+{
+    UGameFuseManager* GameFuse = GetGameInstance()->GetSubsystem<UGameFuseManager>();
+    GameFuse->DownloadFile(TEXT("maps/") + MapName + TEXT(".png"), /*bSaveToDevice*/ false,
+        FGFFileCallback::CreateWeakLambda(this, [this](const FGFFileResult& Result)
+        {
+            if (!Result.bSuccess) { UE_LOG(LogTemp, Warning, TEXT("%s"), *Result.Error); return; }
+            ShowBackground(FImageUtils::ImportBufferAsTexture2D(Result.Bytes)); // PNG or JPEG bytes into a UTexture2D
+        }));
+}
+```
+
+C++, keeping a copy on the device:
+
+```cpp
+GameFuse->DownloadFile(TEXT("music/theme.ogg"), /*bSaveToDevice*/ true,
+    FGFFileCallback::CreateWeakLambda(this, [this](const FGFFileResult& Result)
+    {
+        if (!Result.bSuccess) { UE_LOG(LogTemp, Warning, TEXT("%s"), *Result.Error); return; }
+        // Result.Bytes      the file
+        // Result.LocalPath  full path of the copy: <ProjectSavedDir>/GameFuse/Files/<game id>/music/theme.ogg
+        // Result.bFromDevice true when the copy was used instead of downloading again
+    }));
+
+GameFuse->IsFileOnDevice(TEXT("music/theme.ogg"));       // is there a copy?
+GameFuse->DeleteFileFromDevice(TEXT("music/theme.ogg")); // delete one copy
+GameFuse->ClearFilesOnDevice();                          // delete every copy for this game
+```
+
+With `bSaveToDevice` the next call asks the server whether the file changed. If it did not, nothing is downloaded and the copy comes back with `bFromDevice` true; if it did, the copy is replaced. The copy is also returned when the server cannot be reached or is busy, so files a player already has keep working offline. A file that was deleted from the Files tab is deleted from the device on the next call.
+
+`FGFFileResult` has `bSuccess`, `Path`, `Bytes`, `LocalPath`, `bFromDevice`, `Error` (what went wrong, in words) and `Status` (the HTTP status, 0 for none). Errors you may see: no file at that path (404), the file was taken offline (410), too many downloads from one internet address (429, with how long to wait), the file key was refused (401; the plugin first asks for the key again once, in case you made a new one), and calling before `SetUpGame` finished. Paths look like `maps/forest.png`; a path with `..`, a backslash, a slash at the start or end or an empty part is refused.
+
+`GetFileUrl(TEXT("video/intro.mp4"))` gives the full address with `?key=<file key>` on the end, for things that load from an address themselves (a media player, a web view).
+
+Blueprints (GameFuse | Files, on the GameFuse Manager subsystem):
+
+- **Download File** (Path, Save To Device, Callback): the callback's Result has Bytes, Local Path, From Device, Success and Error.
+- **Is File On Device**, **Delete File From Device**, **Clear Files On Device**, **Get File Url**.
+- To show a picture, pass Result's Bytes to the engine's **Import Buffer as Texture 2D** node, or with Save To Device on pass Local Path to **Import File as Texture 2D**.
 
 ## Multiplayer
 
@@ -174,6 +226,8 @@ Tests/Standalone/run_tests.sh --unit    # unit tests only, no node needed
 ```
 
 The error catcher is built the same way: `Source/GameFuse/Private/Errors/Core/` is plain C++17 (the saved queue, flood limits, request bodies and what each server answer does) and is covered by the same standalone unit tests (`errors: ...`); `Source/GameFuse/Private/Errors/GameFuseErrorCatcher.cpp` hooks it into `GLog`, the crash handler, `FTSTicker` and `FHttpModule`.
+
+Game files are built the same way too: `Source/GameFuse/Private/Files/Core/` is plain C++17 (which paths are allowed, the download address, the copies on the device with their etags, and what each server answer does), covered by the standalone unit tests named `files: ...`; `Source/GameFuse/Private/Files/GameFuseFilesPlatform.cpp` gives it `FHttpModule` and `IFileManager`.
 
 There are also Unreal automation tests for the core (`GameFuse.Multiplayer.Core.*` in the Session Frontend). The core the Unreal layer wraps is the code the standalone tests cover.
 

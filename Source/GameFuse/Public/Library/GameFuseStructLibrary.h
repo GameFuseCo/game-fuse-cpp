@@ -425,6 +425,41 @@ struct GAMEFUSE_API FGFGroup
 	}
 };
 
+/** What a game file download gave back (UGameFuseManager::DownloadFile). */
+USTRUCT(BlueprintType, Category = "GameFuse|Files")
+struct GAMEFUSE_API FGFFileResult
+{
+	GENERATED_BODY()
+
+	/** Whether the file's bytes are in Bytes */
+	UPROPERTY(BlueprintReadOnly, Category = "GameFuse|Files")
+	bool bSuccess = false;
+
+	/** The path that was asked for, like maps/forest.png */
+	UPROPERTY(BlueprintReadOnly, Category = "GameFuse|Files")
+	FString Path;
+
+	/** The file's bytes (empty when the download failed) */
+	UPROPERTY(BlueprintReadOnly, Category = "GameFuse|Files")
+	TArray<uint8> Bytes;
+
+	/** Full path of the copy on the device, or empty when no copy was kept */
+	UPROPERTY(BlueprintReadOnly, Category = "GameFuse|Files")
+	FString LocalPath;
+
+	/** True when Bytes is the copy on the device: the file did not change on the server, or the server could not be reached */
+	UPROPERTY(BlueprintReadOnly, Category = "GameFuse|Files")
+	bool bFromDevice = false;
+
+	/** What went wrong, in words (empty when nothing did) */
+	UPROPERTY(BlueprintReadOnly, Category = "GameFuse|Files")
+	FString Error;
+
+	/** The HTTP status of the last answer (200, 304, 404...), or 0 when there was none */
+	UPROPERTY(BlueprintReadOnly, Category = "GameFuse|Files")
+	int32 Status = 0;
+};
+
 USTRUCT(BlueprintType, Category = "GameFuse| API")
 struct GAMEFUSE_API FGFAPIResponse
 {

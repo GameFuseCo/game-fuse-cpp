@@ -13,6 +13,8 @@
 #include "Library/GameFuseLog.h"
 #include "Library/GameFuseUtilities.h"
 #include "Errors/GameFuseErrorCatcher.h"
+#include "Files/GameFuseFilesPlatform.h"
+#include "Multiplayer/GameFuseMultiplayerPlatform.h"
 
 
 #pragma region Subsystem Overloads
@@ -22,11 +24,35 @@ void UGameFuseManager::Initialize(FSubsystemCollectionBase& Collection)
 	Super::Initialize(Collection);
 	RequestHandler = NewObject<UCoreAPIHandler>();
 	FGameFuseErrorCatcher::Get().RegisterManager(this);
+
+	// A download that answers 401 asks the connect call for the file key again (the developer may have made a new one).
+	TWeakObjectPtr<UGameFuseManager> WeakThis(this);
+	Files = std::make_shared<GameFuseFiles::FDownloader>(GameFuseFilesUnreal::MakeUnrealHttp(), GameFuseFilesUnreal::MakeUnrealDisk(), [WeakThis](GameFuseFiles::FKeyDone Done) {
+		UGameFuseManager* Manager = WeakThis.Get();
+		if (Manager == nullptr || !Manager->IsSetUp() || !Manager->RequestHandler) {
+			Done(false, std::string(), std::string());
+			return;
+		}
+		FGFApiCallback Callback;
+		Callback.AddWeakLambda(Manager, [Done](FGFAPIResponse Response) {
+			FString FilesUrl;
+			FString FilesKey;
+			TSharedPtr<FJsonObject> JsonObject;
+			const TSharedRef<TJsonReader<>> Reader = TJsonReaderFactory<>::Create(Response.ResponseStr);
+			if (Response.bSuccess && FJsonSerializer::Deserialize(Reader, JsonObject) && JsonObject.IsValid()) {
+				JsonObject->TryGetStringField(TEXT("files_url"), FilesUrl);
+				JsonObject->TryGetStringField(TEXT("files_key"), FilesKey);
+			}
+			Done(!FilesUrl.IsEmpty() && !FilesKey.IsEmpty(), GameFuseMPUnreal::ToStd(FilesUrl), GameFuseMPUnreal::ToStd(FilesKey));
+		});
+		Manager->RequestHandler->SetUpGame(Manager->GameData.Id, Manager->GameData.Token, Callback);
+	});
 }
 
 void UGameFuseManager::Deinitialize()
 {
 	FGameFuseErrorCatcher::Get().UnregisterManager(this);
+	Files.reset();
 	// do some sort of specific cleanup of request handler?
 	RequestHandler = nullptr;
 	Super::Deinitialize();
@@ -246,6 +272,76 @@ void UGameFuseManager::SendError(const FString& Message, const TMap<FString, FSt
 
 #pragma endregion
 
+#pragma region Files
+
+void UGameFuseManager::SetFilesGame(const FString& FilesUrl, const FString& FilesKey)
+{
+	if (Files) {
+		Files->SetGame(IsSetUp(), GameFuseMPUnreal::ToStd(FilesUrl), GameFuseMPUnreal::ToStd(FilesKey), GameFuseMPUnreal::ToStd(GameFuseFilesUnreal::StoreRoot(GameData.Id)));
+	}
+}
+
+void UGameFuseManager::BP_DownloadFile(const FString& Path, bool bSaveToDevice, const FBP_GFFileCallback& Callback)
+{
+	DownloadFile(Path, bSaveToDevice, FGFFileCallback::CreateLambda([Callback](const FGFFileResult& Result) {
+		Callback.ExecuteIfBound(Result);
+	}));
+}
+
+void UGameFuseManager::DownloadFile(const FString& Path, bool bSaveToDevice, FGFFileCallback Callback)
+{
+	if (!Files) {
+		FGFFileResult Result;
+		Result.Path = Path;
+		Result.Error = TEXT("GameFuse is not set up yet. Call SetUpGame and wait for it to finish before downloading game files.");
+		Callback.ExecuteIfBound(Result);
+		return;
+	}
+
+	TWeakObjectPtr<UGameFuseManager> WeakThis(this);
+	Files->Download(GameFuseMPUnreal::ToStd(Path), bSaveToDevice, [WeakThis, Path, Callback](const GameFuseFiles::FResult& CoreResult) {
+		if (!WeakThis.IsValid()) {
+			return; // the game is closing
+		}
+		FGFFileResult Result;
+		Result.bSuccess = CoreResult.bSuccess;
+		Result.Path = Path;
+		Result.Bytes.Append(reinterpret_cast<const uint8*>(CoreResult.Bytes.data()), static_cast<int32>(CoreResult.Bytes.size()));
+		Result.LocalPath = GameFuseMPUnreal::ToFString(CoreResult.LocalPath);
+		Result.bFromDevice = CoreResult.bFromDevice;
+		Result.Error = GameFuseMPUnreal::ToFString(CoreResult.Error);
+		Result.Status = CoreResult.Status;
+		if (Result.bSuccess) {
+			UE_LOG(LogGameFuse, Verbose, TEXT("DownloadFile %s : %d bytes%s"), *Path, Result.Bytes.Num(), Result.bFromDevice ? TEXT(" (copy on the device)") : TEXT(""));
+		} else {
+			UE_LOG(LogGameFuse, Warning, TEXT("DownloadFile %s failed : %s"), *Path, *Result.Error);
+		}
+		Callback.ExecuteIfBound(Result);
+	});
+}
+
+bool UGameFuseManager::IsFileOnDevice(const FString& Path)
+{
+	return Files && Files->Store().Has(GameFuseMPUnreal::ToStd(Path));
+}
+
+bool UGameFuseManager::DeleteFileFromDevice(const FString& Path)
+{
+	return Files && Files->Store().Delete(GameFuseMPUnreal::ToStd(Path));
+}
+
+bool UGameFuseManager::ClearFilesOnDevice()
+{
+	return Files && Files->Store().Clear();
+}
+
+FString UGameFuseManager::GetFileUrl(const FString& Path)
+{
+	return Files ? GameFuseMPUnreal::ToFString(Files->FileUrl(GameFuseMPUnreal::ToStd(Path))) : FString();
+}
+
+#pragma endregion
+
 #pragma region Utility Methods
 
 bool UGameFuseManager::IsSetUp()
@@ -270,6 +366,7 @@ bool UGameFuseManager::SetupCheck()
 void UGameFuseManager::ClearGameData()
 {
 	GameData = FGFGameData();
+	SetFilesGame(FString(), FString());
 }
 
 #pragma endregion
@@ -304,6 +401,13 @@ void UGameFuseManager::HandleSetUpGameResponse(FGFAPIResponse Response)
 
 	// Handle game variables using the utility function
 	GameFuseUtilities::ConvertJsonToGameVariables(GameVariables, JsonObject);
+
+	// Game files: where they are downloaded from and the file key each download sends
+	FString FilesUrl;
+	FString FilesKey;
+	JsonObject->TryGetStringField(TEXT("files_url"), FilesUrl);
+	JsonObject->TryGetStringField(TEXT("files_key"), FilesKey);
+	SetFilesGame(FilesUrl, FilesKey);
 
 	// Execute the blueprint callback after all data is processed
 	ExecuteBlueprintCallback(Response);

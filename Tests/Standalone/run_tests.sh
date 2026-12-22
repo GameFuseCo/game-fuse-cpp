@@ -1,6 +1,6 @@
 #!/bin/sh
-# Builds and runs the standalone tests for the GameFuse multiplayer core and error catcher core.
-# The cores (Source/GameFuse/Private/Multiplayer/Core, Source/GameFuse/Private/Errors/Core) are compiled the way an Unreal module
+# Builds and runs the standalone tests for the GameFuse multiplayer core, error catcher core and game files core.
+# The cores (Source/GameFuse/Private/Multiplayer/Core, Source/GameFuse/Private/Errors/Core, Source/GameFuse/Private/Files/Core) are compiled the way an Unreal module
 # compiles it: C++17, no exceptions, no RTTI, warnings (shadowing included) as errors.
 #
 #   Tests/Standalone/run_tests.sh            all tests (integration tests need node and game-fuse-rails)
@@ -11,12 +11,13 @@ HERE="$(cd "$(dirname "$0")" && pwd)"
 ROOT="$(cd "$HERE/../.." && pwd)"
 CORE="$ROOT/Source/GameFuse/Private/Multiplayer/Core"
 ERRORS="$ROOT/Source/GameFuse/Private/Errors/Core"
+FILES="$ROOT/Source/GameFuse/Private/Files/Core"
 BUILD="$HERE/build"
 CXX="${CXX:-clang++}"
 mkdir -p "$BUILD"
 
 CORE_FLAGS="-std=c++17 -O1 -g -Wall -Wextra -Wshadow -Wconversion -Wno-sign-conversion -Werror -fno-exceptions -fno-rtti"
-TEST_FLAGS="-std=c++17 -O1 -g -Wall -Wextra -Werror -I$CORE -I$ERRORS -DGFMP_REPO_ROOT=\"$ROOT\""
+TEST_FLAGS="-std=c++17 -O1 -g -Wall -Wextra -Werror -I$CORE -I$ERRORS -I$FILES -DGFMP_REPO_ROOT=\"$ROOT\""
 
 OBJECTS=""
 for SOURCE in "$CORE"/*.cpp; do
@@ -26,6 +27,11 @@ for SOURCE in "$CORE"/*.cpp; do
 done
 for SOURCE in "$ERRORS"/*.cpp; do
 	OBJECT="$BUILD/errors_$(basename "$SOURCE" .cpp).o"
+	"$CXX" $CORE_FLAGS -c "$SOURCE" -o "$OBJECT"
+	OBJECTS="$OBJECTS $OBJECT"
+done
+for SOURCE in "$FILES"/*.cpp; do
+	OBJECT="$BUILD/files_$(basename "$SOURCE" .cpp).o"
 	"$CXX" $CORE_FLAGS -c "$SOURCE" -o "$OBJECT"
 	OBJECTS="$OBJECTS $OBJECT"
 done
