@@ -7,6 +7,7 @@
  */
 
 #include "API/CoreAPIHandler.h"
+#include "Library/GameFuseUtilities.h"
 #include "Library/GameFuseLog.h"
 
 
@@ -15,7 +16,7 @@ FGuid UCoreAPIHandler::SetUpGame(const int GameId, const FString& InToken, const
 {
 	FString ApiEndpoint = FString::Printf(TEXT("/games/verify?client_from_library=cpp&game_id=%i&game_token=%s"), GameId, *InToken);
 
-	UE_LOG(LogGameFuse, Verbose, TEXT("Sending Static Request - Setting Up Game : %s"), *ApiEndpoint);
+	UE_LOG(LogGameFuse, Verbose, TEXT("Sending Static Request - Setting Up Game : %s"), *GameFuseUtilities::RedactAuthToken(ApiEndpoint));
 
 	return SendRequest(ApiEndpoint, TEXT("GET"), Callback);
 }
@@ -40,7 +41,7 @@ FGuid UCoreAPIHandler::SendPasswordResetEmail(const FString& Email, const int Ga
 	const TSharedPtr<FJsonObject> Body = MakeShared<FJsonObject>();
 	Body->SetStringField(TEXT("email"), Email);
 
-	UE_LOG(LogGameFuse, Verbose, TEXT("Sending Static Request - Password Reset Email - %s "), *ApiEndpoint);
+	UE_LOG(LogGameFuse, Verbose, TEXT("Sending Static Request - Password Reset Email - %s "), *GameFuseUtilities::RedactAuthToken(ApiEndpoint));
 	return SendRequest(ApiEndpoint, TEXT("GET"), Callback, Body);
 
 }
@@ -50,7 +51,7 @@ FGuid UCoreAPIHandler::FetchGameVariables(const int GameID, const FString& Token
 	const FString ApiEndpoint = FString::Printf(
 	TEXT("/games/fetch_game_variables.json?game_id=%d&game_token=%s"), GameID, *Token);
 
-	UE_LOG(LogGameFuse, Verbose, TEXT("Sending Static Request - Fetching Game Variables: %s"), *ApiEndpoint);
+	UE_LOG(LogGameFuse, Verbose, TEXT("Sending Static Request - Fetching Game Variables: %s"), *GameFuseUtilities::RedactAuthToken(ApiEndpoint));
 	return SendRequest(ApiEndpoint, TEXT("GET"), Callback);
 
 }

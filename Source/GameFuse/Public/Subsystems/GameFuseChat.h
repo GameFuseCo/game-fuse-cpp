@@ -20,6 +20,8 @@ DECLARE_DELEGATE_OneParam(FGFChatCallback, const FGFChat&);
 DECLARE_DELEGATE_OneParam(FGFChatListCallback, const TArray<FGFChat>&);
 DECLARE_DELEGATE_OneParam(FGFMessageListCallback, const TArray<FGFMessage>&);
 DECLARE_DELEGATE_OneParam(FGFMessageCallback, const FGFMessage&);
+/** C++ callback for chat actions with only a result (Mark Message As Read); works with CreateLambda */
+DECLARE_DELEGATE_OneParam(FGFChatActionCallback, bool);
 
 
 UCLASS()
@@ -41,6 +43,33 @@ public:
 	 */
 	UFUNCTION(BlueprintCallable, DisplayName = "Create Chat", Category = "GameFuse|Chat")
 	void BP_CreateChat(const TArray<FString>& Usernames, const FString& InitialMessage, const FBP_GFApiCallback& Callback);
+
+	/**
+	 * Starts the chat of a group with a first message, or posts to it when it already exists (Blueprint version).
+	 * The signed-in player must be a member of the group.
+	 * @param GroupId The ID of the group
+	 * @param InitialMessage The first message to send in the chat
+	 * @param Callback Blueprint callback executed when the request completes
+	 */
+	UFUNCTION(BlueprintCallable, DisplayName = "Create Group Chat", Category = "GameFuse|Chat")
+	void BP_CreateGroupChat(int32 GroupId, const FString& InitialMessage, const FBP_GFApiCallback& Callback);
+
+	/**
+	 * Why the last chat request failed, in plain words (the server's text). Empty when it worked.
+	 * Cleared when a new chat request starts; set before that request's callback runs.
+	 */
+	UFUNCTION(BlueprintPure, Category = "GameFuse|Chat")
+	FString GetLastError() const
+	{
+		return RequestHandler ? RequestHandler->GetLastError() : FString();
+	}
+
+	/** The HTTP code of the last failed chat request (422, 404...). 0 when it worked or the server gave no answer. */
+	UFUNCTION(BlueprintPure, Category = "GameFuse|Chat")
+	int32 GetLastErrorCode() const
+	{
+		return RequestHandler ? RequestHandler->GetLastErrorCode() : 0;
+	}
 
 	/**
 	 * Sends a message to a chat (Blueprint version)
@@ -85,6 +114,16 @@ public:
 	 * @return Request ID for tracking
 	 */
 	FGuid CreateChat(const TArray<FString>& Usernames, const FString& InitialMessage, FGFChatCallback TypedCallback);
+
+	/**
+	 * Starts the chat of a group with a first message, or posts to it when it already exists.
+	 * The signed-in player must be a member of the group. The chat in the callback has GroupId set.
+	 * @param GroupId The ID of the group
+	 * @param InitialMessage The first message to send in the chat
+	 * @param TypedCallback Callback executed when the request completes (a chat with Id 0 on failure; see GetLastError)
+	 * @return Request ID for tracking
+	 */
+	FGuid CreateGroupChat(int32 GroupId, const FString& InitialMessage, FGFChatCallback TypedCallback);
 	
 	/**
 	 * Sends a message to a chat
@@ -102,6 +141,15 @@ public:
 	 * @return Request ID for tracking
 	 */
 	FGuid MarkMessageAsRead(int32 MessageId, FGFSuccessCallback TypedCallback);
+
+	/**
+	 * Marks a message as read, with a C++ callback that works with CreateLambda:
+	 * MarkMessageAsRead(Id, FGFChatActionCallback::CreateLambda([](bool bSuccess) { ... }));
+	 * @param MessageId The ID of the message to mark as read
+	 * @param TypedCallback Callback executed when the request completes
+	 * @return Request ID for tracking
+	 */
+	FGuid MarkMessageAsRead(int32 MessageId, FGFChatActionCallback TypedCallback);
 	
 	/**
 	 * Fetches all chats for the current user
@@ -205,6 +253,13 @@ private:
 	TMap<FGuid, FGFMessageListCallback> MessageListCallbacks;
 	TMap<FGuid, FGFMessageCallback> MessageCallbacks;
 	TMap<FGuid, FGFSuccessCallback> ActionCallbacks;
+	TMap<FGuid, FGFChatActionCallback> NativeActionCallbacks;
+
+	/** Group id of each CreateGroupChat request still on its way */
+	TMap<FGuid, int32> GroupChatRequests;
+
+	/** Sends the mark-as-read request; both MarkMessageAsRead overloads use it */
+	FGuid SendMarkMessageAsRead(int32 MessageId);
 
 	/** Map to store blueprint callbacks by request ID */
 	TMap<FGuid, FBP_GFApiCallback> BlueprintCallbacks;

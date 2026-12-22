@@ -590,6 +590,23 @@ public:
 	 * @return Unique identifier for tracking this request
 	 */
 	FGuid AddLeaderboardEntry(const FString& LeaderboardName, const int32 Score, const TMap<FString, FString>& Metadata, FGFInternalSuccessCallback TypedCallback);
+
+	/**
+	 * Adds a leaderboard entry whose extra data is a JSON object, so numbers and booleans are
+	 * saved as numbers and booleans (the text map version saves every value as text):
+	 *
+	 *   TSharedPtr<FJsonObject> Extra = MakeShared<FJsonObject>();
+	 *   Extra->SetNumberField(TEXT("time_ms"), 13069);
+	 *   Extra->SetBoolField(TEXT("clean_run"), true);
+	 *   User->AddLeaderboardEntry(TEXT("solo"), Score, Extra, Callback);
+	 *
+	 * @param LeaderboardName The name of the leaderboard to add the entry to
+	 * @param Score The score value for the entry
+	 * @param Metadata The extra data; null or empty saves none
+	 * @param TypedCallback Callback function to handle the response
+	 * @return Unique identifier for tracking this request
+	 */
+	FGuid AddLeaderboardEntry(const FString& LeaderboardName, const int32 Score, const TSharedPtr<FJsonObject>& Metadata, FGFInternalSuccessCallback TypedCallback);
 	
 	/**
 	 * Adds a leaderboard entry for the current user.
@@ -930,6 +947,24 @@ public:
 
 #pragma endregion
 #pragma region Internal
+	/**
+	 * Why the last player (GameFuse User) request failed, in plain words (the server's text, for example
+	 * "Invalid email or password"). Empty when the last request worked. Cleared when a new
+	 * player (GameFuse User) request starts; set before that request's callback runs.
+	 */
+	UFUNCTION(BlueprintPure, Category = "GameFuse|User")
+	FString GetLastError() const
+	{
+		return RequestHandler ? RequestHandler->GetLastError() : FString();
+	}
+
+	/** The HTTP code of the last failed player (GameFuse User) request (422, 404...). 0 when it worked or the server gave no answer. */
+	UFUNCTION(BlueprintPure, Category = "GameFuse|User")
+	int32 GetLastErrorCode() const
+	{
+		return RequestHandler ? RequestHandler->GetLastErrorCode() : 0;
+	}
+
 	/**
 	 * Gets the internal API request handler.
 	 * 

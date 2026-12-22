@@ -27,6 +27,9 @@ public:
 	// Create a direct chat with another user
 	FGuid CreateChat(const TArray<FString>& Usernames, const FGFMessage& InitialMessage, const FGFUserData& UserData, const FGFApiCallback& Callback);
 
+	// Start (or post the first message to) the chat of a group
+	FGuid CreateGroupChat(int32 GroupId, const FGFMessage& InitialMessage, const FGFUserData& UserData, const FGFApiCallback& Callback);
+
 	// Send a message in a chat
 	FGuid SendMessage(int32 ChatId, const FGFMessage& Message, const FGFUserData& UserData, const FGFApiCallback& Callback);
 

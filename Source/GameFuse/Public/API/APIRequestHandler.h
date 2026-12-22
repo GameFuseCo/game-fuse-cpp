@@ -73,6 +73,28 @@ public:
 	// Sends an HTTP request with the specified parameters
 	FGuid SendRequest(const FString& Endpoint, const FString& HttpMethod, const FGFApiCallback& OnResponseReceived, const TSharedPtr<FJsonObject>& Body = nullptr);
 
+	/**
+	 * Why the last request sent through this handler failed, in plain words: the server's text
+	 * ("Invalid email or password"), read out of {"error": "..."} / {"message": "..."} when the
+	 * server answered JSON. Empty when the last request worked or none was sent. Cleared when a
+	 * new request starts, and set before that request's callback runs.
+	 */
+	const FString& GetLastError() const
+	{
+		return LastError;
+	}
+
+	/** The HTTP code of the last failed request (422, 404...). 0 when the last request worked or the server gave no answer. */
+	int32 GetLastErrorCode() const
+	{
+		return LastErrorCode;
+	}
+
+	/** Records a failure found after the server answered (or before anything was sent). */
+	void SetLastError(const FString& Message, int32 Code = 0);
+
+	void ClearLastError();
+
 protected:
 
 	void SetAuthHeader(const FString& AuthToken);
@@ -90,6 +112,9 @@ private:
 
 	// Handles the response received for the HTTP request
 	void HandleResponse(FHttpRequestPtr Request, FHttpResponsePtr Response, bool bWasSuccessful, const FGuid& RequestId);
+
+	FString LastError;
+	int32 LastErrorCode = 0;
 
 	// Base URL for the API
 	inline static FString BaseUrl = "https://gamefuse.co/api/v3";

@@ -81,6 +81,24 @@ public:
 		return RequestHandler;
 	}
 
+	/**
+	 * Why the last game (GameFuse Manager) request failed, in plain words (the server's text, for example
+	 * "Invalid email or password"). Empty when the last request worked. Cleared when a new
+	 * game (GameFuse Manager) request starts; set before that request's callback runs.
+	 */
+	UFUNCTION(BlueprintPure, Category = "GameFuse | Manager")
+	FString GetLastError() const
+	{
+		return RequestHandler ? RequestHandler->GetLastError() : FString();
+	}
+
+	/** The HTTP code of the last failed game (GameFuse Manager) request (422, 404...). 0 when it worked or the server gave no answer. */
+	UFUNCTION(BlueprintPure, Category = "GameFuse | Manager")
+	int32 GetLastErrorCode() const
+	{
+		return RequestHandler ? RequestHandler->GetLastErrorCode() : 0;
+	}
+
 	/** Returns a TMap of all leaderboards that have been fetched from GameFuse */
 	UFUNCTION(BlueprintPure, Category = "GameFuse")
 	const TMap<FString, FGFLeaderboard>& GetLeaderboards();

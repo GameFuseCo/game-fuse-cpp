@@ -46,7 +46,7 @@ void UGameFuseChat::ExecuteBlueprintCallback(const FGFAPIResponse& Response)
 	}
 }
 
-FGuid UGameFuseChat::MarkMessageAsRead(int32 MessageId, FGFSuccessCallback TypedCallback)
+FGuid UGameFuseChat::SendMarkMessageAsRead(int32 MessageId)
 {
 	UGameFuseUser* GameFuseUser = GetGameInstance()->GetSubsystem<UGameFuseUser>();
 	if (!GameFuseUser || !GameFuseUser->IsSignedIn()) {
@@ -59,9 +59,23 @@ FGuid UGameFuseChat::MarkMessageAsRead(int32 MessageId, FGFSuccessCallback Typed
 		HandleActionResponse(Response);
 	});
 
-	FGuid RequestId = RequestHandler->MarkMessageAsRead(MessageId, GameFuseUser->GetCurrentUserData(), InternalCallback);
-	if (TypedCallback.IsBound()) {
+	return RequestHandler->MarkMessageAsRead(MessageId, GameFuseUser->GetCurrentUserData(), InternalCallback);
+}
+
+FGuid UGameFuseChat::MarkMessageAsRead(int32 MessageId, FGFSuccessCallback TypedCallback)
+{
+	FGuid RequestId = SendMarkMessageAsRead(MessageId);
+	if (RequestId.IsValid() && TypedCallback.IsBound()) {
 		ActionCallbacks.Add(RequestId, TypedCallback);
+	}
+	return RequestId;
+}
+
+FGuid UGameFuseChat::MarkMessageAsRead(int32 MessageId, FGFChatActionCallback TypedCallback)
+{
+	FGuid RequestId = SendMarkMessageAsRead(MessageId);
+	if (RequestId.IsValid() && TypedCallback.IsBound()) {
+		NativeActionCallbacks.Add(RequestId, TypedCallback);
 	}
 	return RequestId;
 }
@@ -88,29 +102,45 @@ FGuid UGameFuseChat::FetchAllChats(int32 Page, FGFChatListCallback TypedCallback
 
 void UGameFuseChat::HandleChatResponse(FGFAPIResponse Response)
 {
+	// A group's chat: the server may not say which group, so remember it from the request
+	int32 RequestedGroupId = 0;
+	GroupChatRequests.RemoveAndCopyValue(Response.RequestId, RequestedGroupId);
+
 	if (!Response.bSuccess) {
 		UE_LOG(LogGameFuse, Error, TEXT("Failed to handle chat response: %s"), *Response.ResponseStr);
 		if (ChatCallbacks.Contains(Response.RequestId)) {
 			ChatCallbacks[Response.RequestId].ExecuteIfBound(FGFChat());
 			ChatCallbacks.Remove(Response.RequestId);
 		}
+		// Execute the blueprint callback after handling the error
+		ExecuteBlueprintCallback(Response);
 		return;
 	}
 
 	FGFChat Chat;
 	if (!GameFuseUtilities::ConvertJsonToChat(Chat, Response.ResponseStr)) {
 		UE_LOG(LogGameFuse, Error, TEXT("Failed to parse chat data"));
+		RequestHandler->SetLastError(TEXT("The server's answer could not be read as a chat"), Response.ResponseCode);
 		if (ChatCallbacks.Contains(Response.RequestId)) {
 			ChatCallbacks[Response.RequestId].ExecuteIfBound(FGFChat());
 			ChatCallbacks.Remove(Response.RequestId);
 		}
+		// Execute the blueprint callback after handling the error
+		ExecuteBlueprintCallback(Response);
 		return;
+	}
+
+	if (Chat.GroupId <= 0 && RequestedGroupId > 0) {
+		Chat.GroupId = RequestedGroupId;
 	}
 
 	if (ChatCallbacks.Contains(Response.RequestId)) {
 		ChatCallbacks[Response.RequestId].ExecuteIfBound(Chat);
 		ChatCallbacks.Remove(Response.RequestId);
 	}
+
+	// Execute the blueprint callback after all processing is done
+	ExecuteBlueprintCallback(Response);
 }
 
 void UGameFuseChat::HandleChatListResponse(FGFAPIResponse Response)
@@ -164,6 +194,11 @@ void UGameFuseChat::HandleActionResponse(FGFAPIResponse Response)
 	if (ActionCallbacks.Contains(Response.RequestId)) {
 		ActionCallbacks[Response.RequestId].ExecuteIfBound(Response.bSuccess);
 		ActionCallbacks.Remove(Response.RequestId);
+	}
+
+	FGFChatActionCallback NativeCallback;
+	if (NativeActionCallbacks.RemoveAndCopyValue(Response.RequestId, NativeCallback)) {
+		NativeCallback.ExecuteIfBound(Response.bSuccess);
 	}
 
 	// Execute the blueprint callback after all processing is done
@@ -231,6 +266,33 @@ FGuid UGameFuseChat::CreateChat(const TArray<FString>& Usernames, const FString&
 	return RequestId;
 }
 
+FGuid UGameFuseChat::CreateGroupChat(int32 GroupId, const FString& InitialMessage, FGFChatCallback TypedCallback)
+{
+	UGameFuseUser* GameFuseUser = GetGameInstance()->GetSubsystem<UGameFuseUser>();
+	if (!GameFuseUser || !GameFuseUser->IsSignedIn()) {
+		UE_LOG(LogGameFuse, Error, TEXT("User must be signed in to create a group chat"));
+		return FGuid();
+	}
+
+	FGFApiCallback InternalCallback;
+	InternalCallback.AddLambda([this](const FGFAPIResponse& Response) {
+		HandleChatResponse(Response);
+	});
+
+	// Create a message object from the string
+	FGFMessage Message;
+	Message.Text = InitialMessage;
+
+	FGuid RequestId = RequestHandler->CreateGroupChat(GroupId, Message, GameFuseUser->GetCurrentUserData(), InternalCallback);
+	if (RequestId.IsValid()) {
+		GroupChatRequests.Add(RequestId, GroupId);
+	}
+	if (TypedCallback.IsBound()) {
+		ChatCallbacks.Add(RequestId, TypedCallback);
+	}
+	return RequestId;
+}
+
 FGuid UGameFuseChat::SendMessage(int32 ChatId, const FString& Text, FGFMessageCallback TypedCallback)
 {
 	UGameFuseUser* GameFuseUser = GetGameInstance()->GetSubsystem<UGameFuseUser>();
@@ -259,6 +321,13 @@ void UGameFuseChat::BP_CreateChat(const TArray<FString>& Usernames, const FStrin
 {
 	FGFChatCallback TypedCallback;
 	FGuid RequestId = CreateChat(Usernames, InitialMessage, TypedCallback);
+	StoreBlueprintCallback(RequestId, Callback);
+}
+
+void UGameFuseChat::BP_CreateGroupChat(int32 GroupId, const FString& InitialMessage, const FBP_GFApiCallback& Callback)
+{
+	FGFChatCallback TypedCallback;
+	FGuid RequestId = CreateGroupChat(GroupId, InitialMessage, TypedCallback);
 	StoreBlueprintCallback(RequestId, Callback);
 }
 

@@ -269,6 +269,10 @@ struct GAMEFUSE_API FGFChat
 	UPROPERTY(BlueprintReadOnly, Category = "GameFuse|Chat")
 	FString CreatorType;
 
+	/** The ID of the group this chat belongs to, 0 for a chat between players */
+	UPROPERTY(BlueprintReadOnly, Category = "GameFuse|Chat")
+	int32 GroupId = 0;
+
 	/** List of messages in the chat */
 	UPROPERTY(BlueprintReadOnly, Category = "GameFuse|Chat")
 	TArray<FGFMessage> Messages;
@@ -282,6 +286,7 @@ struct GAMEFUSE_API FGFChat
 		return Id == Other.Id
 			&& CreatorId == Other.CreatorId
 			&& CreatorType == Other.CreatorType
+			&& GroupId == Other.GroupId
 			&& Messages == Other.Messages
 			&& Participants == Other.Participants;
 	}

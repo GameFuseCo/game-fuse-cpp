@@ -232,6 +232,32 @@ FGuid UUserAPIHandler::AddLeaderboardEntry(const FString& LeaderboardName, const
 	return AddLeaderboardEntry(LeaderboardEntry, UserData, Callback);
 }
 
+FGuid UUserAPIHandler::AddLeaderboardEntry(const FString& LeaderboardName, const int Score, const TSharedPtr<FJsonObject>& Metadata, const FGFUserData& UserData, const FGFApiCallback& Callback)
+{
+	if (!VerifyUserData(UserData)) {
+		return FGuid();
+	}
+
+	SetAuthHeader(UserData.AuthenticationToken);
+
+	FGFLeaderboardEntry LeaderboardEntry;
+	LeaderboardEntry.LeaderboardName = LeaderboardName;
+	LeaderboardEntry.Score = Score;
+
+	// Name and score as always; the extra data as the JSON object it is (numbers stay numbers).
+	// The server keeps it as JSON text wrapped once, the same as an entry saved by the Unity package.
+	TSharedPtr<FJsonObject> JsonObject = MakeShareable(new FJsonObject);
+	if (!GameFuseUtilities::ConvertLeaderboardItemToJson(LeaderboardEntry, JsonObject)) {
+		return FGuid();
+	}
+	if (Metadata.IsValid() && Metadata->Values.Num() > 0) {
+		JsonObject->SetObjectField(TEXT("metadata"), Metadata);
+	}
+
+	const FString ApiEndpoint = FString::Printf(TEXT("/users/%d/add_leaderboard_entry"), UserData.Id);
+	return SendRequest(ApiEndpoint, "POST", Callback, JsonObject);
+}
+
 FGuid UUserAPIHandler::AddLeaderboardEntry(const FGFLeaderboardEntry& LeaderboardEntry, const FGFUserData& UserData, const FGFApiCallback& Callback)
 {
 	if (!VerifyUserData(UserData)) {

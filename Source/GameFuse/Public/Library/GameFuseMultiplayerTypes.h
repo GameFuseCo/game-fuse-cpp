@@ -74,6 +74,11 @@ DECLARE_DYNAMIC_MULTICAST_DELEGATE_TwoParams(FGFRoomClosedEvent, const FString&,
 /** C++ only: a message with its data as a JSON value (null when there is none) */
 DECLARE_MULTICAST_DELEGATE_TwoParams(FGFRoomMessageNative, const FString& /*Type*/, const TSharedPtr<FJsonValue>& /*Data*/);
 
+/** C++ twins of the room events above: bind with AddLambda / AddUObject, no UFUNCTION needed */
+DECLARE_MULTICAST_DELEGATE_OneParam(FGFRoomPlayersNative, const TArray<FGFMultiplayerPlayer>& /*Players*/);
+DECLARE_MULTICAST_DELEGATE(FGFRoomEventNative);
+DECLARE_MULTICAST_DELEGATE_TwoParams(FGFRoomClosedNative, const FString& /*Reason*/, const FString& /*Detail*/);
+
 // ---- Callbacks ----
 
 /** C++: sign-in finished */

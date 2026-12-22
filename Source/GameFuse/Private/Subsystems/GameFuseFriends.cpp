@@ -269,14 +269,15 @@ void UGameFuseFriends::HandleFriendshipDataResponse(FGFAPIResponse Response)
 		return;
 	}
 
-	// Parse outgoing requests
-	if (!GameFuseUtilities::ConvertJsonToFriendRequests(OutgoingRequests, Response.ResponseStr)) {
-		UE_LOG(LogGameFuse, Error, TEXT("Failed to parse outgoing requests from friendship data"));
+	// The same answer holds both lists of requests: fill each from its own list
+	if (!GameFuseUtilities::ConvertJsonToFriendRequests(OutgoingRequests, Response.ResponseStr, TEXT("outgoing_friend_requests"))) {
+		OutgoingRequests.Empty();
+		UE_LOG(LogGameFuse, Warning, TEXT("Failed to parse outgoing requests from friendship data"));
 	}
 
-	// Parse incoming requests
-	if (!GameFuseUtilities::ConvertJsonToFriendRequests(IncomingRequests, Response.ResponseStr)) {
-		UE_LOG(LogGameFuse, Error, TEXT("Failed to parse incoming requests from friendship data"));
+	if (!GameFuseUtilities::ConvertJsonToFriendRequests(IncomingRequests, Response.ResponseStr, TEXT("incoming_friend_requests"))) {
+		IncomingRequests.Empty();
+		UE_LOG(LogGameFuse, Warning, TEXT("Failed to parse incoming requests from friendship data"));
 	}
 
 	if (FriendsCallbacks.Contains(Response.RequestId)) {

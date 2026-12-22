@@ -94,6 +94,23 @@ public:
 	static bool ConvertJsonToStoreItem(FGFStoreItem& InStoreItem, const TSharedPtr<FJsonValue>& JsonValue);
 
 	static bool ConvertJsonStringToStringMap(const FString& String, TMap<FString, FString>& Map);
+
+	/**
+	 * A JSON value as text: text as it is, whole numbers without a decimal point (13069), other
+	 * numbers without trailing zeros (1.5), booleans as true / false, null as empty text, objects
+	 * and lists as compact JSON text.
+	 */
+	static FString JsonValueToText(const TSharedPtr<FJsonValue>& Value);
+
+	/**
+	 * Fills a text map from extra data ("metadata") in any form a library saved it: a JSON object,
+	 * the JSON text of one, or that text wrapped as text again (unwrapped up to 3 times). Every
+	 * value becomes text (see JsonValueToText).
+	 * @param Value The JSON value of the field; may be null or missing (invalid pointer)
+	 * @param OutMap Emptied first; stays empty when there is no readable object
+	 * @return true when an object was found
+	 */
+	static bool ConvertJsonValueToStringMap(const TSharedPtr<FJsonValue>& Value, TMap<FString, FString>& OutMap);
 	/**
 	 * Converts a JSON value into a LeaderboardEntry
 	 * @param InLeaderboardItem LeaderboardEntry struct to store converted data
@@ -233,6 +250,13 @@ public:
 	static bool ConvertJsonToFriendRequests(TArray<FGFFriendRequest>& OutRequests, const FString& JsonString);
 
 	/**
+	 * Converts one named list of friend requests ("incoming_friend_requests" or
+	 * "outgoing_friend_requests") out of an answer that may hold both, as GET /friendships does.
+	 * An empty FieldName takes whichever list is there (incoming first).
+	 */
+	static bool ConvertJsonToFriendRequests(TArray<FGFFriendRequest>& OutRequests, const FString& JsonString, const FString& FieldName);
+
+	/**
 	 * Converts a JSON array into a list of friends
 	 * @param OutFriends Array to store the converted friends list
 	 * @param JsonString The JSON string to convert
@@ -357,6 +381,21 @@ public:
 	 * @return The response type
 	 */
 	static EGFUserAPIResponseType DetermineUserAPIResponseType(const TSharedPtr<FJsonObject>& JsonObject);
+
+	/**
+	 * Hides the player's sign-in token in text that is about to be logged: wherever
+	 * authentication_token or authentication-token is followed by a value (a header line, a URL
+	 * parameter, a JSON field), only the first 4 characters of the value are kept, then "...".
+	 * The plugin passes everything it logs about requests and responses through this.
+	 */
+	static FString RedactAuthToken(const FString& Text);
+
+	/**
+	 * The reason for a failed request in plain words: the server's text as it is, or the value of
+	 * "error" / "message" / "errors" when the server answered JSON. A web page or an empty answer
+	 * gives "The request failed (HTTP <code>)".
+	 */
+	static FString ExtractErrorMessage(const FString& ResponseBody, int32 ResponseCode);
 
 	/**
 	 * Logs HTTP request details

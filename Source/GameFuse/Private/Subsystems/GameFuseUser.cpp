@@ -450,6 +450,20 @@ FGuid UGameFuseUser::AddLeaderboardEntry(const FString& LeaderboardName, const i
 	return RequestId;
 }
 
+FGuid UGameFuseUser::AddLeaderboardEntry(const FString& LeaderboardName, const int32 Score, const TSharedPtr<FJsonObject>& Metadata, FGFInternalSuccessCallback TypedCallback)
+{
+	FGFApiCallback InternalCallback;
+	InternalCallback.AddLambda([this](const FGFAPIResponse& Response) {
+		HandleUserActionResponse(Response);
+	});
+
+	FGuid RequestId = RequestHandler->AddLeaderboardEntry(LeaderboardName, Score, Metadata, CurrentUserData, InternalCallback);
+	if (TypedCallback.IsBound()) {
+		SimpleSuccessCallbacks.Add(RequestId, TypedCallback);
+	}
+	return RequestId;
+}
+
 FGuid UGameFuseUser::AddLeaderboardEntry(const FString& LeaderboardName, const int32 Score, FGFInternalSuccessCallback TypedCallback)
 {
 	return AddLeaderboardEntry(LeaderboardName, Score, TMap<FString, FString>(), TypedCallback);
@@ -742,7 +756,7 @@ bool UGameFuseUser::HandleUserDataResponse(FGFAPIResponse Response, bool bUpdate
 		}
 		
 		CurrentUserData.bSignedIn = true;
-		UE_LOG(LogGameFuse, Warning, TEXT("Successfully signed in user token: %s"), *CurrentUserData.AuthenticationToken);
+		UE_LOG(LogGameFuse, Warning, TEXT("Successfully signed in user token: %s"), *(CurrentUserData.AuthenticationToken.IsEmpty() ? FString() : CurrentUserData.AuthenticationToken.Left(4) + TEXT("...")));
 
 		UE_LOG(LogGameFuse, Log, TEXT("Saved Login Data Into SlotName:GameFuseSaveSlot UserIndex:0"));
 		

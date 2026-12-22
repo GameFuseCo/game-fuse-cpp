@@ -70,16 +70,20 @@ void UGameFuseRoom::Init(std::shared_ptr<GameFuseMP::FRoom> InRoom)
 	});
 	Room->OnPlayers([Weak](const std::vector<GameFuseMP::FPlayer>& Players) {
 		if (UGameFuseRoom* Self = Weak.Get()) {
-			Self->OnPlayers.Broadcast(GameFuseRoomDetail::ToPlayers(Players));
+			const TArray<FGFMultiplayerPlayer> List = GameFuseRoomDetail::ToPlayers(Players);
+			Self->OnPlayersNative.Broadcast(List);
+			Self->OnPlayers.Broadcast(List);
 		}
 	});
 	Room->OnReconnecting([Weak]() {
 		if (UGameFuseRoom* Self = Weak.Get()) {
+			Self->OnReconnectingNative.Broadcast();
 			Self->OnReconnecting.Broadcast();
 		}
 	});
 	Room->OnReconnected([Weak]() {
 		if (UGameFuseRoom* Self = Weak.Get()) {
+			Self->OnReconnectedNative.Broadcast();
 			Self->OnReconnected.Broadcast();
 		}
 	});
@@ -90,7 +94,10 @@ void UGameFuseRoom::Init(std::shared_ptr<GameFuseMP::FRoom> InRoom)
 		}
 		Self->FlushHeldMessages(0.0f); // deliver what can be delivered first
 		UE_LOG(LogGameFuse, Log, TEXT("Multiplayer room %s closed: %s"), *Self->GetCode(), *GameFuseMPUnreal::ToFString(Reason));
-		Self->OnClosed.Broadcast(GameFuseMPUnreal::ToFString(Reason), GameFuseMPUnreal::ToFString(Detail));
+		const FString ReasonText = GameFuseMPUnreal::ToFString(Reason);
+		const FString DetailText = GameFuseMPUnreal::ToFString(Detail);
+		Self->OnClosedNative.Broadcast(ReasonText, DetailText);
+		Self->OnClosed.Broadcast(ReasonText, DetailText);
 		Self->OnClosedInternal.Broadcast(Self);
 	});
 }

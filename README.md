@@ -4,6 +4,14 @@ Use GameFuse in your UnrealEngine project to easily add authenticaion, user data
 
 ## What's new
 
+- **3.5.0, fixes from building a test game on three engines:**
+  - **Why a call failed:** `GetLastError()` and `GetLastErrorCode()` on every subsystem (`UGameFuseManager`, `UGameFuseUser`, `UGameFuseRounds`, `UGameFuseFriends`, `UGameFuseGroups`, `UGameFuseChat`; Blueprint nodes **Get Last Error** and **Get Last Error Code**) give the server's words for the last failed request, for example `Invalid email or password`, and its HTTP code. Read them inside the callback that got an empty result or `false`.
+  - **Groups:** `JoinGroup` works (it now tells the server which player is joining). `FetchMyGroups` reads the answer of `GET /user/groups`.
+  - **Leaderboards:** entries saved by the JavaScript and Unity libraries are no longer left out of `FetchLeaderboardEntries`. Their extra data is read whether it holds text, numbers or booleans (`"13069"`, `"true"`); extra data that cannot be read gives an empty map and the entry stays. `AddLeaderboardEntry` also takes a `TSharedPtr<FJsonObject>`, so C++ can save real numbers and booleans. Game round extra data is read the same way.
+  - **Group chat:** `UGameFuseChat::CreateGroupChat(GroupId, InitialMessage, Callback)` (Blueprint node **Create Group Chat**) starts a group's chat. `FGFChat` has a `GroupId`. The Blueprint node **Create Chat** now calls its callback.
+  - **Friends in one call:** after `FetchFriendshipData`, `GetFriendsList()`, `GetOutgoingRequests()` and `GetIncomingRequests()` hold all three lists (outgoing used to get a copy of incoming).
+  - **Callbacks that take a lambda:** `MarkMessageAsRead(MessageId, FGFChatActionCallback::CreateLambda(...))`, and on a room `OnClosedNative`, `OnPlayersNative`, `OnReconnectingNative` and `OnReconnectedNative` next to `OnMessageNative`.
+  - **The log:** the player's sign-in token is no longer written to the output log; only its first 4 characters are shown.
 - **Realtime multiplayer for Unreal:** the `UGameFuseMultiplayer` subsystem and `UGameFuseRoom` cover matchmaking queues, private rooms with a 6-character code, messages both ways and reconnecting after a drop, from C++ or Blueprints. They use the engine's own `HTTP`, `WebSockets` and `Json` modules. See [Multiplayer](#multiplayer) below and the [Unreal C++ client docs](https://docs.gamefuse.co/Multiplayer/unreal%20c%2B%2B%20client/).
 - **Game files:** `DownloadFile` on `UGameFuseManager` (Blueprint node **Download File**) downloads a file you uploaded in the Files tab of the dashboard, in memory or keeping a copy on the device that is only downloaded again when it changes. See [Game files](#game-files).
 - **Catch errors:** one line, `UGameFuseManager::CatchErrors()` (Blueprint node **Catch Errors**), sends your game's logged errors, fatal errors and crashes to the Errors tab of the GameFuse dashboard. See [Catch errors](#catch-errors).
@@ -15,7 +23,7 @@ Use GameFuse in your UnrealEngine project to easily add authenticaion, user data
  - After creating your account, add your first game and note the ID and API Token.
  - With this setup, you can now connect via your game client.  
  - [Download](https://github.com/GameFuseCo/game-fuse-cpp) the plugin source and unzip it, or get it from the [Fab Store](https://www.fab.com/listings/b541509e-d123-4785-b26e-ac2a3ed89ea1). Add it to your Unreal project as `Plugins/GameFuse` and enable it inside the engine.
- - The plugin (3.4.1) supports Unreal Engine 5.6, 5.7 and 5.8. The GitHub download is source code, so Unreal builds it when you open the project. You need Visual Studio (Windows) or Xcode (Mac) installed.
+ - The plugin (3.5.0) supports Unreal Engine 5.6, 5.7 and 5.8. The GitHub download is source code, so Unreal builds it when you open the project. You need Visual Studio (Windows) or Xcode (Mac) installed.
  - If you want to use it in C++, add `"GameFuse"` and `"Json"` to your `Project.Build.cs`.
  - Full docs: https://docs.gamefuse.co
 
@@ -158,7 +166,11 @@ Multiplayer->SignInAsGuest(FGFMultiplayerCallback::CreateLambda([this, Multiplay
 			Room->OnMessageNative.AddLambda([](const FString& Type, const TSharedPtr<FJsonValue>& Data) {
 				UE_LOG(LogTemp, Log, TEXT("message %s"), *Type);
 			});
-			Room->OnClosed.AddDynamic(this, &AMyActor::HandleRoomClosed); // UFUNCTION(const FString& Reason, const FString& Detail)
+			Room->OnClosedNative.AddWeakLambda(this, [](const FString& Reason, const FString& Detail) {
+				UE_LOG(LogTemp, Log, TEXT("room closed: %s"), *Reason);
+			});
+			// or, with a UFUNCTION(const FString& Reason, const FString& Detail):
+			// Room->OnClosed.AddDynamic(this, &AMyActor::HandleRoomClosed);
 
 			// 4. Send messages to your room code's message(room, player, type, data).
 			TSharedPtr<FJsonObject> Move = MakeShared<FJsonObject>();
@@ -190,10 +202,12 @@ Get the **GameFuse Multiplayer** subsystem from the game instance, then:
 | Event | Arguments | When |
 | --- | --- | --- |
 | `OnMessage` / `OnMessageNative` | type, data (JSON text / `FJsonValue`) | room code sent this player a message |
-| `OnPlayers` | `TArray<FGFMultiplayerPlayer>` (Id, Name, Seat, bConnected) | the player list changed |
-| `OnReconnecting` | | this player's connection dropped; the plugin is retrying (after 0.5, 1, 2, 3, 4, 5... s, for as long as the room holds the seat) |
-| `OnReconnected` | | back in; messages flow again |
-| `OnClosed` | reason, detail | `left` (you called Leave), `ended` (room code ended the game), `kicked`, `lost` (could not get back in time), `error` (the host closed the room), `no_match` (nobody else joined a queue in time) |
+| `OnPlayers` / `OnPlayersNative` | `TArray<FGFMultiplayerPlayer>` (Id, Name, Seat, bConnected) | the player list changed |
+| `OnReconnecting` / `OnReconnectingNative` | | this player's connection dropped; the plugin is retrying (after 0.5, 1, 2, 3, 4, 5... s, for as long as the room holds the seat) |
+| `OnReconnected` / `OnReconnectedNative` | | back in; messages flow again |
+| `OnClosed` / `OnClosedNative` | reason, detail | `left` (you called Leave), `ended` (room code ended the game), `kicked`, `lost` (could not get back in time), `error` (the host closed the room), `no_match` (nobody else joined a queue in time) |
+
+The plain names (`OnClosed`...) are for Blueprints and `AddDynamic` with a `UFUNCTION`; the `...Native` twins fire at the same moments and take a lambda (`AddLambda`, `AddWeakLambda`, `AddUObject`).
 
 Join errors carry `Error.Code` `no_match`, `rejected`, `cancelled` or `busy` from matchmaking. Messages are limited to 4 KB and 60 a second per player. The guest token and the room to resume are saved in `GameUserSettings.ini` under `[GameFuse.Multiplayer]`.
 

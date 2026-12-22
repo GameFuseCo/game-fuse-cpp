@@ -347,6 +347,24 @@ public:
 	bool GetGroupById(const int32 GroupId, FGFGroup& OutGroup) const;
 
 	/**
+	 * Why the last group request failed, in plain words (the server's text, for example
+	 * "Invalid email or password"). Empty when the last request worked. Cleared when a new
+	 * group request starts; set before that request's callback runs.
+	 */
+	UFUNCTION(BlueprintPure, Category = "GameFuse|Groups")
+	FString GetLastError() const
+	{
+		return RequestHandler ? RequestHandler->GetLastError() : FString();
+	}
+
+	/** The HTTP code of the last failed group request (422, 404...). 0 when it worked or the server gave no answer. */
+	UFUNCTION(BlueprintPure, Category = "GameFuse|Groups")
+	int32 GetLastErrorCode() const
+	{
+		return RequestHandler ? RequestHandler->GetLastErrorCode() : 0;
+	}
+
+	/**
 	 * Gets the request handler for direct API access
 	 * @return Pointer to the groups API handler
 	 */

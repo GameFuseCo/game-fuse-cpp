@@ -30,6 +30,20 @@ FGuid UChatAPIHandler::CreateChat(const TArray<FString>& Usernames, const FGFMes
 	return SendRequest(TEXT("/chats"), TEXT("POST"), Callback, JsonObject);
 }
 
+FGuid UChatAPIHandler::CreateGroupChat(const int32 GroupId, const FGFMessage& InitialMessage, const FGFUserData& UserData, const FGFApiCallback& Callback)
+{
+	if (!VerifyUserData(UserData)) {
+		return FGuid();
+	}
+
+	TSharedPtr<FJsonObject> JsonObject = MakeShared<FJsonObject>();
+	JsonObject->SetNumberField(TEXT("group_id"), GroupId);
+	JsonObject->SetStringField(TEXT("text"), InitialMessage.Text);
+
+	SetAuthHeader(UserData.AuthenticationToken);
+	return SendRequest(TEXT("/chats"), TEXT("POST"), Callback, JsonObject);
+}
+
 FGuid UChatAPIHandler::SendMessage(int32 ChatId, const FGFMessage& Message, const FGFUserData& UserData, const FGFApiCallback& Callback)
 {
 	if (!VerifyUserData(UserData)) {

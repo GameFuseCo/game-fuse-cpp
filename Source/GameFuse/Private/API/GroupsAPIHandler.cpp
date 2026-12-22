@@ -115,9 +115,11 @@ FGuid UGroupsAPIHandler::JoinGroup(const int32 GroupId, const FGFUserData& UserD
 	}
 	SetAuthHeader(UserData.AuthenticationToken);
 
+	// The server needs to know who is joining: the signed-in player (as RequestToJoinGroup sends)
 	const FString ApiEndpoint = FString::Printf(TEXT("/group_connections"));
 	TSharedPtr<FJsonObject> JsonObject = MakeShared<FJsonObject>();
 	JsonObject->SetNumberField(TEXT("group_id"), GroupId);
+	JsonObject->SetNumberField(TEXT("user_id"), UserData.Id);
 
 	return SendRequest(ApiEndpoint, "POST", Callback, JsonObject);
 }

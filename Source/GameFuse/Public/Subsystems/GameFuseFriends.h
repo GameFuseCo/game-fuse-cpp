@@ -75,7 +75,8 @@ public:
 	void BP_UnfriendPlayer(int32 UserId, const FBP_GFApiCallback& Callback);
 
 	/**
-	 * Retrieves the list of friends, outgoing, and incoming friendship requests for the current user (Blueprint version)
+	 * Retrieves the list of friends, outgoing, and incoming friendship requests for the current user (Blueprint version).
+	 * When the callback runs, Get Friends List, Get Outgoing Requests and Get Incoming Requests hold all three lists.
 	 * @param Callback Blueprint callback executed when the request completes
 	 */
 	UFUNCTION(BlueprintCallable, DisplayName = "Fetch Friendship Data", Category = "GameFuse|Friends")
@@ -151,7 +152,11 @@ public:
 	 */
 	FGuid UnfriendPlayer(const int32 UserId, FGFFriendActionCallback TypedCallback);
 
-	/** Retrieve the list of friends, outgoing, and incoming friendship requests for the current user. */
+	/**
+	 * Retrieves the friends, the outgoing requests and the incoming requests of the current user in one call.
+	 * The callback gets the friends; when it runs, GetFriendsList(), GetOutgoingRequests() and
+	 * GetIncomingRequests() hold all three lists.
+	 */
 	FGuid FetchFriendshipData(FGFFriendsCallback TypedCallback);
 	
 	/** Fetch a list of all your friends */
@@ -202,6 +207,24 @@ public:
 	const TArray<FGFFriendRequest>& GetIncomingRequests() const
 	{
 		return IncomingRequests;
+	}
+
+	/**
+	 * Why the last friends request failed, in plain words (the server's text, for example
+	 * "Invalid email or password"). Empty when the last request worked. Cleared when a new
+	 * friends request starts; set before that request's callback runs.
+	 */
+	UFUNCTION(BlueprintPure, Category = "GameFuse|Friends")
+	FString GetLastError() const
+	{
+		return RequestHandler ? RequestHandler->GetLastError() : FString();
+	}
+
+	/** The HTTP code of the last failed friends request (422, 404...). 0 when it worked or the server gave no answer. */
+	UFUNCTION(BlueprintPure, Category = "GameFuse|Friends")
+	int32 GetLastErrorCode() const
+	{
+		return RequestHandler ? RequestHandler->GetLastErrorCode() : 0;
 	}
 
 	/**

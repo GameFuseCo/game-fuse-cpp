@@ -39,6 +39,9 @@ public:
 	FGuid RemoveStoreItem(const int32 StoreItemId, const FGFUserData& UserData, const FGFApiCallback& Callback);
 	FGuid AddLeaderboardEntry(const FString& LeaderboardName, const int32 Score, const TMap<FString, FString>& Metadata, const FGFUserData& UserData, const FGFApiCallback& Callback);
 
+	/** Extra data as a JSON object, so numbers and booleans are saved as numbers and booleans (null or empty = no extra data) */
+	FGuid AddLeaderboardEntry(const FString& LeaderboardName, const int32 Score, const TSharedPtr<FJsonObject>& Metadata, const FGFUserData& UserData, const FGFApiCallback& Callback);
+
 	/**
 	 * No Metadata version of AddLeaderboardEntry
 	 */

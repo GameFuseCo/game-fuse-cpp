@@ -188,7 +188,7 @@ bool GameFuseUtilities::ConvertJsonToUserData(FGFUserData& InUserData, const FSt
 	TSharedRef<TJsonReader<>> Reader = TJsonReaderFactory<>::Create(JsonString);
 
 	if (!FJsonSerializer::Deserialize(Reader, JsonObject) || !JsonObject.IsValid()) {
-		UE_LOG(LogGameFuse, Warning, TEXT("ConvertJsonToUserData: Failed to parse JSON string: %s"), *JsonString);
+		UE_LOG(LogGameFuse, Warning, TEXT("ConvertJsonToUserData: Failed to parse JSON string: %s"), *RedactAuthToken(JsonString));
 		return false;
 	}
 
@@ -240,11 +240,80 @@ bool GameFuseUtilities::ConvertJsonStringToStringMap(const FString& String, TMap
 	TSharedRef<TJsonReader<>> Reader = TJsonReaderFactory<>::Create(String);
 
 	if (!FJsonSerializer::Deserialize(Reader, JsonObject) || !JsonObject.IsValid()) {
-		UE_LOG(LogGameFuse, Error, TEXT("Failed to deserialize JSON string to JSON object"));
-		return false;
+		// Not an object as it stands: it may be an object wrapped as text again
+		return ConvertJsonValueToStringMap(MakeShared<FJsonValueString>(String), Map);
 	}
 
 	return ConvertJsonObjectToStringMap(JsonObject, Map);
+}
+
+FString GameFuseUtilities::JsonValueToText(const TSharedPtr<FJsonValue>& Value)
+{
+	if (!Value.IsValid()) {
+		return FString();
+	}
+
+	switch (Value->Type) {
+		case EJson::String:
+			return Value->AsString();
+		case EJson::Boolean:
+			return Value->AsBool() ? TEXT("true") : TEXT("false");
+		case EJson::Number: {
+			double Number = 0.0;
+			if (!Value->TryGetNumber(Number)) {
+				return FString();
+			}
+			// Whole numbers without a decimal point: 13069, not 13069.000000
+			if (FMath::IsFinite(Number) && Number == FMath::RoundToDouble(Number) && FMath::Abs(Number) < 1e15) {
+				return FString::Printf(TEXT("%lld"), static_cast<int64>(Number));
+			}
+			return FString::SanitizeFloat(Number, 0);
+		}
+		case EJson::Object:
+		case EJson::Array: {
+			FString Text;
+			const TSharedRef<TJsonWriter<TCHAR, TCondensedJsonPrintPolicy<TCHAR>>> Writer = TJsonWriterFactory<TCHAR, TCondensedJsonPrintPolicy<TCHAR>>::Create(&Text);
+			FJsonSerializer::Serialize(Value, FString(), Writer);
+			return Text;
+		}
+		default: // null
+			return FString();
+	}
+}
+
+bool GameFuseUtilities::ConvertJsonValueToStringMap(const TSharedPtr<FJsonValue>& Value, TMap<FString, FString>& OutMap)
+{
+	OutMap.Empty();
+
+	// The value is an object, or the JSON text of one, or that text wrapped as text again
+	// (entries saved by older libraries). Unwrap text up to 3 times until it is an object.
+	TSharedPtr<FJsonValue> Current = Value;
+	for (int32 Unwraps = 0; Unwraps < 3 && Current.IsValid() && Current->Type == EJson::String; ++Unwraps) {
+		const FString Text = Current->AsString().TrimStartAndEnd();
+		Current.Reset();
+		if (Text.IsEmpty()) {
+			break;
+		}
+		// Unreal's JSON reader only starts at an object or a list, so read the text as the one item of a list
+		TArray<TSharedPtr<FJsonValue>> Wrapped;
+		const TSharedRef<TJsonReader<>> Reader = TJsonReaderFactory<>::Create(TEXT("[") + Text + TEXT("]"));
+		if (FJsonSerializer::Deserialize(Reader, Wrapped) && Wrapped.Num() == 1) {
+			Current = Wrapped[0];
+		}
+	}
+
+	if (!Current.IsValid() || Current->Type != EJson::Object) {
+		return false;
+	}
+
+	const TSharedPtr<FJsonObject> Object = Current->AsObject();
+	if (!Object.IsValid()) {
+		return false;
+	}
+	for (const auto& Pair : Object->Values) {
+		OutMap.Add(FString(*Pair.Key), JsonValueToText(Pair.Value)); // (FString(*Key): the key is an FString before UE 5.8 and a UE::FSharedString from 5.8)
+	}
+	return true;
 }
 
 bool GameFuseUtilities::ConvertJsonToLeaderboardEntry(FGFLeaderboardEntry& InLeaderboardItem, const TSharedPtr<FJsonValue>& JsonValue)
@@ -255,18 +324,16 @@ bool GameFuseUtilities::ConvertJsonToLeaderboardEntry(FGFLeaderboardEntry& InLea
 
 	const TSharedPtr<FJsonObject>& JsonObject = JsonValue->AsObject();
 
-	InLeaderboardItem.LeaderboardName = JsonObject->GetStringField(TEXT("leaderboard_name"));
-	InLeaderboardItem.Username = JsonObject->GetStringField(TEXT("username"));
-	InLeaderboardItem.Score = JsonObject->GetNumberField(TEXT("score"));
-	InLeaderboardItem.GameUserId = JsonObject->GetNumberField(TEXT("game_user_id"));
-	InLeaderboardItem.DateTime = JsonObject->GetStringField(TEXT("created_at"));
+	JsonObject->TryGetStringField(TEXT("leaderboard_name"), InLeaderboardItem.LeaderboardName);
+	JsonObject->TryGetStringField(TEXT("username"), InLeaderboardItem.Username);
+	JsonObject->TryGetNumberField(TEXT("score"), InLeaderboardItem.Score);
+	JsonObject->TryGetNumberField(TEXT("game_user_id"), InLeaderboardItem.GameUserId);
+	JsonObject->TryGetStringField(TEXT("created_at"), InLeaderboardItem.DateTime);
 
-	// Convert metadata from JSON
-	FString MetadataString;
-	if (JsonObject->TryGetStringField(TEXT("metadata"), MetadataString)) {
-		const TSharedPtr<FJsonObject>& MetaDataObject = JsonValue->AsObject();
-		return ConvertJsonStringToStringMap(MetadataString, InLeaderboardItem.Metadata);
-	}
+	// The extra data arrives as an object, as the JSON text of one, or as that text wrapped as
+	// text again (entries saved by other libraries). An entry is never dropped because of it:
+	// missing, null or unreadable extra data gives an empty map.
+	ConvertJsonValueToStringMap(JsonObject->TryGetField(TEXT("metadata")), InLeaderboardItem.Metadata);
 
 	return true;
 }
@@ -331,6 +398,11 @@ bool GameFuseUtilities::ConvertLeaderboardItemToJson(const FGFLeaderboardEntry& 
 
 bool GameFuseUtilities::ConvertJsonToFriendRequests(TArray<FGFFriendRequest>& OutRequests, const FString& JsonString)
 {
+	return ConvertJsonToFriendRequests(OutRequests, JsonString, FString());
+}
+
+bool GameFuseUtilities::ConvertJsonToFriendRequests(TArray<FGFFriendRequest>& OutRequests, const FString& JsonString, const FString& FieldName)
+{
 	TSharedPtr<FJsonObject> JsonObject;
 	const TSharedRef<TJsonReader<>> Reader = TJsonReaderFactory<>::Create(JsonString);
 
@@ -340,7 +412,13 @@ bool GameFuseUtilities::ConvertJsonToFriendRequests(TArray<FGFFriendRequest>& Ou
 	}
 
 	const TArray<TSharedPtr<FJsonValue>>* JsonArray;
-	if (!JsonObject->TryGetArrayField(TEXT("incoming_friend_requests"), JsonArray) &&
+	if (!FieldName.IsEmpty()) {
+		// One named list (GET /friendships answers both lists together)
+		if (!JsonObject->TryGetArrayField(FieldName, JsonArray)) {
+			UE_LOG(LogGameFuse, Error, TEXT("Failed to get %s array from JSON"), *FieldName);
+			return false;
+		}
+	} else if (!JsonObject->TryGetArrayField(TEXT("incoming_friend_requests"), JsonArray) &&
 		!JsonObject->TryGetArrayField(TEXT("outgoing_friend_requests"), JsonArray)) {
 		UE_LOG(LogGameFuse, Error, TEXT("Failed to get friend_requests array from JSON"));
 		return false;
@@ -495,6 +573,12 @@ bool GameFuseUtilities::ConvertJsonToChat(FGFChat& InChat, const TSharedPtr<FJso
 	JsonObject->TryGetNumberField(TEXT("creator_id"), InChat.CreatorId);
 	JsonObject->TryGetStringField(TEXT("creator_type"), InChat.CreatorType);
 
+	// The group a group chat belongs to: group_id when the server sends it, else the creator of a chat made by a group
+	InChat.GroupId = 0;
+	if (!JsonObject->TryGetNumberField(TEXT("group_id"), InChat.GroupId) || InChat.GroupId <= 0) {
+		InChat.GroupId = InChat.CreatorType.Equals(TEXT("Group"), ESearchCase::IgnoreCase) ? InChat.CreatorId : 0;
+	}
+
 	// Convert messages array
 	const TArray<TSharedPtr<FJsonValue>>* MessagesArray;
 	if (JsonObject->TryGetArrayField(TEXT("messages"), MessagesArray)) {
@@ -644,10 +728,8 @@ bool GameFuseUtilities::ConvertJsonToGameRound(FGFGameRound& InGameRound, const 
 	JsonObject->TryGetNumberField(TEXT("place"), InGameRound.Place);
 	JsonObject->TryGetStringField(TEXT("game_type"), InGameRound.GameType);
 
-	if (JsonObject->HasField(TEXT("metadata")) && !ConvertJsonObjectToStringMap(JsonObject, InGameRound.Metadata, "metadata")) {
-		UE_LOG(LogGameFuse, Warning, TEXT("ConvertJsonToGameRound: Failed to convert metadata to map"));
-		return false;
-	}
+	// Same tolerance as leaderboard entries: an object, JSON text of one, or nothing; a round is never dropped because of it
+	ConvertJsonValueToStringMap(JsonObject->TryGetField(TEXT("metadata")), InGameRound.Metadata);
 
 	JsonObject->TryGetNumberField(TEXT("multiplayer_game_round_id"), InGameRound.MultiplayerGameRoundId);
 
@@ -1089,36 +1171,173 @@ EGFUserAPIResponseType GameFuseUtilities::DetermineUserAPIResponseType(const TSh
 	return EGFUserAPIResponseType::None;
 }
 
+FString GameFuseUtilities::RedactAuthToken(const FString& Text)
+{
+	// Finds authentication_token / authentication-token followed by : or = (a header line, a URL
+	// parameter, a JSON field, also inside JSON kept as text) and shows only the first 4
+	// characters of the value.
+	// The same is done for the game's API token (first 4 characters shown) and for a player's
+	// password and email (nothing shown). A longer name is listed before a shorter one it starts with.
+	struct FSecretKey
+	{
+		const TCHAR* Name;
+		int32 Shown;
+	};
+	static const FSecretKey Keys[] = {
+		{TEXT("authentication_token"), 4},
+		{TEXT("authentication-token"), 4},
+		{TEXT("game_token"), 4},
+		{TEXT("password_confirmation"), 0},
+		{TEXT("password"), 0},
+		{TEXT("email"), 0},
+	};
+
+	FString Out;
+	int32 Pos = 0;
+	const int32 Len = Text.Len();
+	while (Pos < Len) {
+		int32 Found = INDEX_NONE;
+		int32 KeyLen = 0;
+		int32 Shown = 0;
+		for (const FSecretKey& Key : Keys) {
+			const int32 At = Text.Find(Key.Name, ESearchCase::IgnoreCase, ESearchDir::FromStart, Pos);
+			if (At != INDEX_NONE && (Found == INDEX_NONE || At < Found)) {
+				Found = At;
+				KeyLen = FCString::Strlen(Key.Name);
+				Shown = Key.Shown;
+			}
+		}
+		if (Found == INDEX_NONE) {
+			break;
+		}
+
+		// Between the name and the value: quotes, backslashes, spaces and one : or =
+		int32 ValueStart = Found + KeyLen;
+		bool bHasSeparator = false;
+		while (ValueStart < Len) {
+			const TCHAR C = Text[ValueStart];
+			if (C == TEXT(':') || C == TEXT('=')) {
+				bHasSeparator = true;
+			} else if (C != TEXT('"') && C != TEXT('\\') && C != TEXT('\'') && C != TEXT(' ')) {
+				break;
+			}
+			++ValueStart;
+		}
+
+		int32 ValueEnd = ValueStart;
+		if (bHasSeparator) {
+			while (ValueEnd < Len) {
+				const TCHAR C = Text[ValueEnd];
+				if (C == TEXT('"') || C == TEXT('\\') || C == TEXT('\'') || C == TEXT('&') || C == TEXT(',') || C == TEXT('}') || C == TEXT(']') || C == TEXT('#') || FChar::IsWhitespace(C)) {
+					break;
+				}
+				++ValueEnd;
+			}
+		}
+
+		Out.Append(Text.Mid(Pos, ValueStart - Pos));
+		const FString TokenValue = Text.Mid(ValueStart, ValueEnd - ValueStart);
+		if (TokenValue.IsEmpty() || TokenValue == TEXT("null")) {
+			Out.Append(TokenValue);
+		} else {
+			Out.Append(TokenValue.Left(Shown));
+			Out.Append(TEXT("..."));
+		}
+		Pos = ValueEnd;
+	}
+	Out.Append(Text.Mid(Pos));
+	return Out;
+}
+
+FString GameFuseUtilities::ExtractErrorMessage(const FString& ResponseBody, const int32 ResponseCode)
+{
+	const FString Body = ResponseBody.TrimStartAndEnd();
+	const FString Fallback = FString::Printf(TEXT("The request failed (HTTP %d)"), ResponseCode);
+
+	if (Body.IsEmpty()) {
+		return Fallback;
+	}
+
+	if (Body.StartsWith(TEXT("{"))) {
+		TSharedPtr<FJsonObject> JsonObject;
+		const TSharedRef<TJsonReader<>> Reader = TJsonReaderFactory<>::Create(Body);
+		if (FJsonSerializer::Deserialize(Reader, JsonObject) && JsonObject.IsValid()) {
+			for (const TCHAR* Key : {TEXT("error"), TEXT("message"), TEXT("errors")}) {
+				const TSharedPtr<FJsonValue> Field = JsonObject->TryGetField(Key);
+				if (!Field.IsValid() || Field->Type == EJson::Null) {
+					continue;
+				}
+				FString Words;
+				if (Field->Type == EJson::Array) {
+					// A list of messages: join them
+					TArray<FString> Parts;
+					for (const TSharedPtr<FJsonValue>& Item : Field->AsArray()) {
+						const FString Part = JsonValueToText(Item);
+						if (!Part.IsEmpty()) {
+							Parts.Add(Part);
+						}
+					}
+					Words = FString::Join(Parts, TEXT(", "));
+				} else {
+					Words = JsonValueToText(Field);
+				}
+				if (!Words.IsEmpty()) {
+					return Words;
+				}
+			}
+		}
+		return Body;
+	}
+
+	// A web page (for example the server's 404 page) is not a reason a player can read
+	if (Body.StartsWith(TEXT("<"))) {
+		return Fallback;
+	}
+
+	// Plain text, as the GameFuse API answers most errors
+	return Body;
+}
+
 void GameFuseUtilities::LogRequest(FHttpRequestPtr HttpRequest)
 {
-	UE_LOG(LogGameFuse, Log, TEXT("=========   URL   ========= \n %s"), *(HttpRequest->GetURL()));
+	if (!HttpRequest.IsValid()) {
+		return;
+	}
+
+	// The player's sign-in token is never written to the log in full
+	UE_LOG(LogGameFuse, Log, TEXT("=========   URL   ========= \n %s"), *RedactAuthToken(HttpRequest->GetURL()));
 	UE_LOG(LogGameFuse, Log, TEXT("METHOD == %s"), *(HttpRequest->GetVerb()));
 	UE_LOG(LogGameFuse, Log, TEXT("========= HEADERS ========="))
 	for (const FString& currHeader : HttpRequest->GetAllHeaders()) {
-		UE_LOG(LogGameFuse, Log, TEXT("%s"), *currHeader);
+		UE_LOG(LogGameFuse, Log, TEXT("%s"), *RedactAuthToken(currHeader));
 	}
 
 	// Log the content body if it exists
-	TArray<uint8> ContentArray = HttpRequest->GetContent();
+	const TArray<uint8>& ContentArray = HttpRequest->GetContent();
 	if (!ContentArray.IsEmpty()) {
-		FString ContentBody = FString(UTF8_TO_TCHAR(reinterpret_cast<const char*>(ContentArray.GetData())));
+		const FUTF8ToTCHAR Converted(reinterpret_cast<const ANSICHAR*>(ContentArray.GetData()), ContentArray.Num());
+		const FString ContentBody = FString::ConstructFromPtrSize(Converted.Get(), Converted.Length());
 		UE_LOG(LogGameFuse, Log, TEXT("========= CONTENT BODY ========="));
-		UE_LOG(LogGameFuse, Log, TEXT("%s"), *ContentBody);
+		UE_LOG(LogGameFuse, Log, TEXT("%s"), *RedactAuthToken(ContentBody));
 	}
 }
 
 void GameFuseUtilities::LogResponse(FHttpResponsePtr HttpResponse)
 {
+	if (!HttpResponse.IsValid()) {
+		return;
+	}
+
 	UE_LOG(LogGameFuse, Log, TEXT("======== RESPONSE ========="))
 	UE_LOG(LogGameFuse, Log, TEXT("=== ResponseCode : %i ===="), HttpResponse->GetResponseCode());
-	UE_LOG(LogGameFuse, Log, TEXT("%s"), *HttpResponse->GetContentAsString());
+	UE_LOG(LogGameFuse, Log, TEXT("%s"), *RedactAuthToken(HttpResponse->GetContentAsString()));
 }
 
 void GameFuseUtilities::LogHeaders(const TMap<FString, FString>& Headers)
 {
 	UE_LOG(LogGameFuse, Log, TEXT("========= HEADERS ========="))
 	for (const auto& Pair : Headers) {
-		UE_LOG(LogGameFuse, Log, TEXT("%s : %s"), *Pair.Key, *Pair.Value);
+		UE_LOG(LogGameFuse, Log, TEXT("%s"), *RedactAuthToken(Pair.Key + TEXT(" : ") + Pair.Value));
 	}
 }
 
@@ -1143,8 +1362,8 @@ bool GameFuseUtilities::ConvertJsonObjectToStringMap(const TSharedPtr<FJsonObjec
 	if (FieldKey.IsEmpty()) {
 		// assume the object is the map
 		for (const auto& Pair : JsonObject->Values) {
-			if (Pair.Value.IsValid() && Pair.Value->Type == EJson::String) {
-				InMap.Add(FString(*Pair.Key), Pair.Value->AsString()); // (FString(*Key): the key is an FString before UE 5.8 and a UE::FSharedString from 5.8)
+			if (Pair.Value.IsValid()) {
+				InMap.Add(FString(*Pair.Key), JsonValueToText(Pair.Value)); // (FString(*Key): the key is an FString before UE 5.8 and a UE::FSharedString from 5.8)
 			}
 		}
 		return true;
@@ -1178,10 +1397,7 @@ bool GameFuseUtilities::ConvertJsonObjectToStringMap(const TSharedPtr<FJsonObjec
 				continue;
 			}
 
-			FString ValueStr;
-			if (Pair.Value->TryGetString(ValueStr)) {
-				InMap.Add(FString(*Pair.Key), ValueStr);
-			}
+			InMap.Add(FString(*Pair.Key), JsonValueToText(Pair.Value));
 		}
 		return true;
 	}

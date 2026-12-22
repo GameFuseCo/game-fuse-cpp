@@ -56,6 +56,9 @@ FGuid UAPIRequestHandler::SendRequest(const FString& Endpoint, const FString& Ht
 	}
 
 
+	// A new request of this subsystem starts: forget the last failure
+	ClearLastError();
+
 	// Generate unique ID for the request
 	FGuid RequestId = GenerateRequestId();
 
@@ -90,7 +93,7 @@ FGuid UAPIRequestHandler::SendRequest(const FString& Endpoint, const FString& Ht
 		HandleResponse(Request, Response, bWasSuccessful, RequestId);
 	});
 
-	UE_LOG(LogGameFuse, Log, TEXT("Sending Request [%s] to endpoint: %s"), *RequestId.ToString(), *Endpoint);
+	UE_LOG(LogGameFuse, Log, TEXT("Sending Request [%s] to endpoint: %s"), *RequestId.ToString(), *GameFuseUtilities::RedactAuthToken(Endpoint));
 	GameFuseUtilities::LogRequest(HttpRequest);
 	// Store in maps for retrieval in response
 	//  Add to ActiveRequests map
@@ -127,11 +130,15 @@ void UAPIRequestHandler::HandleResponse(FHttpRequestPtr Request, FHttpResponsePt
 	}
 
 	if (!Response.IsValid()) {
+		// No answer at all (no connection, timeout): code 0
+		LastError = TEXT("No answer from the server. Check the internet connection.");
+		LastErrorCode = 0;
 		if (ResponseDelegates.Contains(RequestId)) {
-			const FGFApiCallback& Delegate = ResponseDelegates[RequestId];
+			// Copy: a listener may start a new request, which changes the map
+			const FGFApiCallback Delegate = ResponseDelegates[RequestId];
+			ResponseDelegates.Remove(RequestId);
 			FString ResponseContent = TEXT("Bad Response, Request is not valid");
 			Delegate.Broadcast(FGFAPIResponse(false, ResponseContent, RequestId, 404));
-			ResponseDelegates.Remove(RequestId);
 		}
 		GameFuseUtilities::LogRequest(Request);
 		ActiveRequests.Remove(RequestId);
@@ -142,12 +149,22 @@ void UAPIRequestHandler::HandleResponse(FHttpRequestPtr Request, FHttpResponsePt
 	int ResponseCode = Response->GetResponseCode();
 	bool bIsGoodResponse = ResponseCode >= 200 && ResponseCode < 300;
 
+	// Keep the reason for a failure where GetLastError() can read it, before any callback runs
+	if (!bSuccessfulAndValid) {
+		LastError = TEXT("No answer from the server. Check the internet connection.");
+		LastErrorCode = ResponseCode;
+	} else if (!bIsGoodResponse) {
+		LastError = GameFuseUtilities::ExtractErrorMessage(Response->GetContentAsString(), ResponseCode);
+		LastErrorCode = ResponseCode;
+	}
+
 	// Retrieve and execute the response delegate
 	if (ResponseDelegates.Contains(RequestId)) {
-		const FGFApiCallback& Delegate = ResponseDelegates[RequestId];
+		// Copy: a listener may start a new request, which changes the map
+		const FGFApiCallback Delegate = ResponseDelegates[RequestId];
+		ResponseDelegates.Remove(RequestId);
 		FString ResponseContent = bSuccessfulAndValid ? Response->GetContentAsString() : TEXT("Request failed or invalid response");
 		Delegate.Broadcast(FGFAPIResponse(bSuccessfulAndValid && bIsGoodResponse, ResponseContent, RequestId, ResponseCode));
-		ResponseDelegates.Remove(RequestId);
 	}
 
 
@@ -182,6 +199,18 @@ void UAPIRequestHandler::AddCommonHeaders(FHttpRequestPtr HttpRequest)
 		}
 		HttpRequest->SetHeader(Header.Key, Header.Value);
 	}
+}
+
+void UAPIRequestHandler::SetLastError(const FString& Message, const int32 Code)
+{
+	LastError = Message;
+	LastErrorCode = Code;
+}
+
+void UAPIRequestHandler::ClearLastError()
+{
+	LastError.Reset();
+	LastErrorCode = 0;
 }
 
 // Generate a unique ID for the request

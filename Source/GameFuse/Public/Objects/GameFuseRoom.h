@@ -70,6 +70,18 @@ public:
 	/** C++: a message with its data as an FJsonValue */
 	FGFRoomMessageNative OnMessageNative;
 
+	/** C++: the player list changed. Fires at the same moment as OnPlayers; takes a lambda (AddLambda). */
+	FGFRoomPlayersNative OnPlayersNative;
+
+	/** C++: this player's connection dropped. Fires at the same moment as OnReconnecting. */
+	FGFRoomEventNative OnReconnectingNative;
+
+	/** C++: back in after a drop. Fires at the same moment as OnReconnected. */
+	FGFRoomEventNative OnReconnectedNative;
+
+	/** C++: the room closed for this player (Reason, Detail). Fires at the same moment as OnClosed. */
+	FGFRoomClosedNative OnClosedNative;
+
 	/** The room's 6-character code (share it so friends can Join Room) */
 	UFUNCTION(BlueprintPure, Category = "GameFuse|Multiplayer")
 	FString GetCode() const;
