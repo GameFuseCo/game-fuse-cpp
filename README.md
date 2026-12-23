@@ -4,6 +4,7 @@ Use GameFuse in your UnrealEngine project to easily add authenticaion, user data
 
 ## What's new
 
+- **3.5.3:** Supports Unreal Engine 5.7, 5.8 and 5.9 (5.9 is new, 5.6 is dropped; 3.5.2 is the last version with a 5.6 download). Built with Unreal's `BuildPlugin` command on 5.7.4, 5.8.4 and 5.9.0. No code changes.
 - **3.5.2:** The plugin packages cleanly with Unreal's `BuildPlugin` command (the build the Fab store runs): `GameFuseUtilities.cpp` now includes the JSON writer headers it uses.
 - **3.5.1:** `LeaveGroup` works (it called the wrong address), reading a player's multiplayer game rounds no longer crashes the game, and `GetCredits()` is right straight after `PurchaseStoreItem` and `RemoveStoreItem`. Multiplayer on gamefuse.co: when a room ends, `OnClosed` gives the real reason (`ended`, `kicked`, `error`, `no_match`) and no longer `lost`.
 - **3.5.0, fixes from building a test game on three engines:**
@@ -25,7 +26,7 @@ Use GameFuse in your UnrealEngine project to easily add authenticaion, user data
  - After creating your account, add your first game and note the ID and API Token.
  - With this setup, you can now connect via your game client.  
  - [Download](https://github.com/GameFuseCo/game-fuse-cpp) the plugin source and unzip it, or get it from the [Fab Store](https://www.fab.com/listings/b541509e-d123-4785-b26e-ac2a3ed89ea1). Add it to your Unreal project as `Plugins/GameFuse` and enable it inside the engine.
- - The plugin (3.5.2) supports Unreal Engine 5.6, 5.7 and 5.8. The GitHub download is source code, so Unreal builds it when you open the project. You need Visual Studio (Windows) or Xcode (Mac) installed.
+ - The plugin (3.5.3) supports Unreal Engine 5.7, 5.8 and 5.9. The [releases page](https://github.com/GameFuseCo/game-fuse-cpp/releases) has one zip for each version. The GitHub download is source code, so Unreal builds it when you open the project. You need Visual Studio (Windows) or Xcode (Mac) installed.
  - If you want to use it in C++, add `"GameFuse"` and `"Json"` to your `Project.Build.cs`.
  - Full docs: https://docs.gamefuse.co
 
