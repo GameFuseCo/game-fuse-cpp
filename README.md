@@ -4,7 +4,7 @@ Use GameFuse in your UnrealEngine project to easily add authenticaion, user data
 
 ## What's new
 
-- **3.5.1:** `LeaveGroup` works (it called the wrong address), reading a player's multiplayer game rounds no longer crashes the game, and `GetCredits()` is right straight after `PurchaseStoreItem` and `RemoveStoreItem`.
+- **3.5.1:** `LeaveGroup` works (it called the wrong address), reading a player's multiplayer game rounds no longer crashes the game, and `GetCredits()` is right straight after `PurchaseStoreItem` and `RemoveStoreItem`. Multiplayer on gamefuse.co: when a room ends, `OnClosed` gives the real reason (`ended`, `kicked`, `error`, `no_match`) and no longer `lost`.
 - **3.5.0, fixes from building a test game on three engines:**
   - **Why a call failed:** `GetLastError()` and `GetLastErrorCode()` on every subsystem (`UGameFuseManager`, `UGameFuseUser`, `UGameFuseRounds`, `UGameFuseFriends`, `UGameFuseGroups`, `UGameFuseChat`; Blueprint nodes **Get Last Error** and **Get Last Error Code**) give the server's words for the last failed request, for example `Invalid email or password`, and its HTTP code. Read them inside the callback that got an empty result or `false`.
   - **Groups:** `JoinGroup` works (it now tells the server which player is joining). `FetchMyGroups` reads the answer of `GET /user/groups`.

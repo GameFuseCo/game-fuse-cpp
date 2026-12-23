@@ -621,6 +621,13 @@ void FRoom::HandleRoomData(const std::string& Type, const Value& Data)
 		EmitMessage(Data.At(0).AsString(), Data.At(1));
 	} else if (Type == "bye") {
 		CloseDetail = RoomDetail::DetailText(Data.Get("detail"));
+		// The server says why just before it closes the socket. A proxy in front of it (on
+		// gamefuse.co) drops the close code, so this is the only place the reason arrives.
+		const Value& ByeValue = Data.Get("reason");
+		const std::string Said = ByeValue.IsString() ? ByeValue.AsString() : std::string();
+		if (Said == "ended" || Said == "kicked" || Said == "error" || Said == "no_match") {
+			ByeReason = Said;
+		}
 	}
 }
 
@@ -659,6 +666,11 @@ void FRoom::SocketClosed(int Code)
 	const std::string Reason = RoomDetail::ReasonForCloseCode(Code);
 	if (!Reason.empty()) {
 		Close(Reason);
+		return;
+	}
+	// The server said goodbye first, so this close is final even though its code got lost on the way.
+	if (!ByeReason.empty()) {
+		Close(ByeReason);
 		return;
 	}
 	// Anything else is a connection that dropped.

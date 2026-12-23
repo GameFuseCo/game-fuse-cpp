@@ -192,6 +192,7 @@ private:
 	bool bClosed = false;
 	bool bReady = false;
 	std::string CloseDetail;
+	std::string ByeReason; // from the server's "bye": why it is about to close the socket
 	std::string SavedToken; // "roomId:token" of the latest connection
 
 	std::shared_ptr<FLink> Current; // the socket carrying this room (null while between sockets)
