@@ -11,6 +11,9 @@
 #include "Library/GameFuseEnumLibrary.h"
 #include "Library/GameFuseLog.h"
 #include "Library/GameFuseStructLibrary.h"
+#include "Policies/CondensedJsonPrintPolicy.h"
+#include "Serialization/JsonSerializer.h"
+#include "Serialization/JsonWriter.h"
 
 
 #pragma region Struct => JSON Conversion
