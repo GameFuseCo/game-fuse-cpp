@@ -162,6 +162,7 @@ FP2PDirectLink::~FP2PDirectLink()
 	CancelTimer(NoMatchTimer);
 	CancelTimer(ResendTimer);
 	CancelTimer(EndTimer);
+	StopConnectWatches();
 	if (SyncCall) {
 		SyncCall->Cancel();
 	}
@@ -236,6 +237,7 @@ void FP2PDirectLink::Start(FP2PLinkEvents InEvents)
 	if (!bHost) {
 		StartOffer();
 	}
+	WatchConnects();
 	if (!bClosed) {
 		ScheduleSync();
 	}
@@ -326,6 +328,7 @@ void FP2PDirectLink::ApplyRoom(const Value& Room)
 		}
 	}
 	ReportPlayers();
+	WatchConnects();
 	if (!bClosed && Room.Find("round")) {
 		SetRound(Room.Get("round"));
 	}
@@ -896,6 +899,7 @@ void FP2PDirectLink::AnswerOffer(int64_t From, const std::string& Sdp, const Val
 			return;
 		}
 		Strong->bOpen = true;
+		Self->WatchConnects(); // connected: this player is not waited for any more
 		Self->ReportPlayers(); // (the list goes to every open channel, this new one included)
 		if (Strong->Peer) {
 			Self->SendToClient(Strong, Json::Write(Value::MakeArray({"round", Self->RoundRaw})));
@@ -972,6 +976,7 @@ void FP2PDirectLink::ClientLost(int64_t PlayerId)
 	// The host starts syncing again at once: it is how that player's new offer reaches it.
 	DropClient(PlayerId);
 	ReportPlayers();
+	WatchConnects(); // if it does not get back in time, the game is told
 	if (!bClosed) {
 		SyncNow();
 	}
@@ -1052,6 +1057,81 @@ void FP2PDirectLink::DropAllClients()
 	All.swap(Clients);
 	for (const auto& Pair : All) {
 		DropSlot(Pair.second);
+	}
+}
+
+// The host watches each player who is in the room and there (GameFuse hears from them) but has
+// no open connection to it. One who stays like that for ConnectFailedSeconds is reported once
+// (connect failed); they are reported again only after their connection opened and was lost again.
+// A player who is away is not timed, and a client or a closed link watches nobody.
+void FP2PDirectLink::WatchConnects()
+{
+	if (bClosed || !bHost) {
+		StopConnectWatches();
+		return;
+	}
+	for (auto& Pair : ConnectWatches) {
+		if (!IsInRoom(Pair.first)) {
+			CancelTimer(Pair.second.Timer);
+		}
+	}
+	std::weak_ptr<FP2PDirectLink> Weak = shared_from_this();
+	for (const Value& Item : RoomPlayers.Items()) {
+		const int64_t PlayerId = Item.Get("id").AsInt();
+		if (PlayerId == MePlayer.Id) {
+			continue;
+		}
+		const auto Found = Clients.find(PlayerId);
+		if (Found != Clients.end() && Found->second->bOpen) {
+			const auto Watched = ConnectWatches.find(PlayerId);
+			if (Watched != ConnectWatches.end()) {
+				CancelTimer(Watched->second.Timer);
+				ConnectWatches.erase(Watched);
+			}
+			continue;
+		}
+		FConnectWatch& Watch = ConnectWatches[PlayerId];
+		if (!Item.Get("present").AsBool()) {
+			CancelTimer(Watch.Timer);
+		} else if (!Watch.bReported && !Watch.Timer) {
+			Watch.Timer = Platform.Scheduler->After(Config.ConnectFailedSeconds, [Weak, PlayerId]() {
+				if (std::shared_ptr<FP2PDirectLink> Self = Weak.lock()) {
+					Self->ConnectFailed(PlayerId);
+				}
+			});
+		}
+	}
+}
+
+void FP2PDirectLink::StopConnectWatches()
+{
+	for (auto& Pair : ConnectWatches) {
+		CancelTimer(Pair.second.Timer);
+	}
+}
+
+void FP2PDirectLink::ConnectFailed(int64_t PlayerId)
+{
+	const auto Watched = ConnectWatches.find(PlayerId);
+	if (Watched == ConnectWatches.end()) {
+		return;
+	}
+	Watched->second.Timer = 0;
+	const auto Found = Clients.find(PlayerId);
+	if (bClosed || !bHost || Watched->second.bReported || (Found != Clients.end() && Found->second->bOpen)) {
+		return;
+	}
+	for (const Value& Item : RoomPlayers.Items()) {
+		if (Item.Get("id").AsInt() == PlayerId && Item.Get("present").AsBool()) {
+			Watched->second.bReported = true;
+			FP2PPlayer Player = P2PDirectDetail::ReadPlayer(Item, "present");
+			Player.bConnected = false;
+			Log("player " + std::to_string(PlayerId) + " was matched but could not connect to the host in " + std::to_string(static_cast<int>(Config.ConnectFailedSeconds)) + " seconds");
+			if (Events.OnConnectFailed) {
+				Events.OnConnectFailed(Player);
+			}
+			return;
+		}
 	}
 }
 
@@ -1293,6 +1373,7 @@ void FP2PDirectLink::Close(const std::string& Reason, const std::string& Detail)
 	CancelTimer(NoMatchTimer);
 	CancelTimer(ResendTimer);
 	CancelTimer(EndTimer);
+	StopConnectWatches();
 	if (SyncCall) {
 		SyncCall->Cancel();
 		SyncCall = nullptr;

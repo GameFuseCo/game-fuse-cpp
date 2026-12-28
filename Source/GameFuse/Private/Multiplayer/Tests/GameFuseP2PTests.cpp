@@ -18,6 +18,9 @@
 //   -GameFuseP2PQueue=<queue>     only for GameFuse.P2P.Direct.Interop: the queue the other SDK's player joins
 //
 // Tests/Interop/run_unreal_p2p_tests.sh starts the stack and runs them.
+//
+// GameFuse.P2P.Session.ConnectFailed needs no stack: it puts a UGameFuseP2PSession on a link made
+// in the test and checks that On Connect Failed reaches the host's game.
 
 #include "CoreMinimal.h"
 #include "Misc/AutomationTest.h"
@@ -31,6 +34,7 @@
 #include "UObject/StrongObjectPtr.h"
 
 #include "Multiplayer/Core/GFMPClient.h"
+#include "Multiplayer/Core/GFP2PSession.h"
 #include "Multiplayer/GameFuseMultiplayerPlatform.h"
 #include "Objects/GameFuseP2PSession.h"
 #include "Subsystems/GameFuseP2PMultiplayer.h"
@@ -81,6 +85,7 @@ struct FSide
 	bool bClosed = false;
 	FString ClosedReason;
 	int32 EndFailedEvents = 0;
+	int32 ConnectFailedEvents = 0;
 	bool bOffGameThread = false;
 
 	void Heard()
@@ -186,6 +191,10 @@ void Listen(const TSharedRef<FSide>& Side)
 	Session->OnEndFailedNative.AddLambda([Side](const FString&) {
 		Side->Heard();
 		++Side->EndFailedEvents;
+	});
+	Session->OnConnectFailedNative.AddLambda([Side](const FGFP2PPlayer&) {
+		Side->Heard();
+		++Side->ConnectFailedEvents;
 	});
 	Session->OnClosedNative.AddLambda([Side](const FString& Reason, const FString&) {
 		Side->Heard();
@@ -334,6 +343,9 @@ bool FGameFuseP2PDirectTwoSessionsTest::RunTest(const FString& Parameters)
 		if (!A->bJoinDone) {
 			return false;
 		}
+		TestEqual(TEXT("Get Authentication Token gives the player's token"), A->P2P->GetAuthenticationToken(), GameFuseMPUnreal::ToFString(A->GuestMaker->Token()));
+		TestTrue(TEXT("the token is not empty"), !A->P2P->GetAuthenticationToken().IsEmpty());
+		TestTrue(TEXT("a player given by Use Token is not a guest of this subsystem"), !A->P2P->IsGuest());
 		TestTrue(TEXT("the first player is the host"), A->Session->IsHost());
 		TestEqual(TEXT("transport"), A->Session->GetTransport(), FString(TEXT("direct")));
 		TestEqual(TEXT("the code has 6 characters"), A->Session->GetCode().Len(), 6);
@@ -420,11 +432,110 @@ bool FGameFuseP2PDirectTwoSessionsTest::RunTest(const FString& Parameters)
 		}
 		TestEqual(TEXT("the host's reason"), A->ClosedReason, FString(TEXT("ended")));
 		TestEqual(TEXT("End went through, so On End Failed did not fire"), A->EndFailedEvents, 0);
+		TestEqual(TEXT("the client connected in time, so On Connect Failed did not fire on the host"), A->ConnectFailedEvents, 0);
+		TestEqual(TEXT("On Connect Failed never fires on a client"), B->ConnectFailedEvents, 0);
 		TestEqual(TEXT("the client's reason"), B->ClosedReason, FString(TEXT("ended")));
 		return true;
 	});
 
 	FAutomationTestFramework::Get().EnqueueLatentCommand(Script);
+	return true;
+}
+
+namespace GameFuseP2PTestsDetail {
+
+/** A link made in the test: it sends nothing, and the test calls its events by hand. */
+struct FHandLink : public GameFuseMP::IP2PLink
+{
+	GameFuseMP::FP2PPlayer MePlayer;
+	GameFuseMP::FP2PLinkEvents Events;
+
+	virtual std::string Transport() const override { return "direct"; }
+	virtual std::string Code() const override { return "ABC234"; }
+	virtual GameFuseMP::FP2PPlayer Me() const override { return MePlayer; }
+	virtual void Start(GameFuseMP::FP2PLinkEvents InEvents) override { Events = MoveTemp(InEvents); }
+	virtual bool IsWaitingInQueue() const override { return false; }
+	virtual bool IsConnectedToHost() const override { return true; }
+	virtual double Now() const override { return 0.0; }
+	virtual bool SendFrame(int64_t, const GameFuseMP::Value&, std::string*) override { return true; }
+	virtual bool BroadcastFrame(const GameFuseMP::Value&, int64_t, std::string*) override { return true; }
+	virtual void Lock() override {}
+	virtual void Kick(int64_t, const std::string&) override {}
+	virtual void End(const GameFuseMP::Value&, const GameFuseMP::Value&) override {}
+	virtual void Leave() override
+	{
+		if (Events.OnClosed) {
+			Events.OnClosed("left", "");
+		}
+	}
+};
+
+/** A UGameFuseP2PSession for player MeId on a hand link, with HostId as the host. */
+TStrongObjectPtr<UGameFuseP2PSession> MakeHandSession(int64 MeId, int64 HostId, std::shared_ptr<FHandLink>& OutLink)
+{
+	OutLink = std::make_shared<FHandLink>();
+	OutLink->MePlayer.Id = MeId;
+	OutLink->MePlayer.Name = "me";
+	const std::shared_ptr<GameFuseMP::FP2PSession> Core = GameFuseMP::FP2PSession::Create(OutLink);
+	OutLink->Events.OnHost(HostId);
+	TStrongObjectPtr<UGameFuseP2PSession> Session(NewObject<UGameFuseP2PSession>());
+	Session->Init(Core);
+	return Session;
+}
+
+} // namespace GameFuseP2PTestsDetail
+
+// On Connect Failed, from the core to the game: the host's game hears it once for each time the
+// link says so, with the player as an FGFP2PPlayer; a client's game never does. (When the link
+// says so - 20 seconds, once, the host only, never on relay - is covered by the standalone tests.)
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FGameFuseP2PSessionConnectFailedTest, "GameFuse.P2P.Session.ConnectFailed", EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FGameFuseP2PSessionConnectFailedTest::RunTest(const FString& Parameters)
+{
+	using namespace GameFuseP2PTestsDetail;
+	// (The session says it in the log as a warning each time.)
+	AddExpectedError(TEXT("was matched but could not connect to the host"), EAutomationExpectedErrorFlags::Contains, 0);
+
+	GameFuseMP::FP2PPlayer Stuck;
+	Stuck.Id = 7;
+	Stuck.Name = "Bob";
+	Stuck.Seat = 1;
+	Stuck.bConnected = false;
+	Stuck.Options.Set("skin", "blue");
+
+	// the host
+	std::shared_ptr<FHandLink> HostLink;
+	const TStrongObjectPtr<UGameFuseP2PSession> Host = MakeHandSession(1, 1, HostLink);
+	TestTrue(TEXT("this session is the host"), Host->IsHost());
+	TArray<FGFP2PPlayer> Heard;
+	Host->OnConnectFailedNative.AddLambda([&Heard](const FGFP2PPlayer& Player) { Heard.Add(Player); });
+	HostLink->Events.OnConnectFailed(Stuck);
+	TestEqual(TEXT("the host's game heard On Connect Failed once"), Heard.Num(), 1);
+	if (Heard.Num() == 1) {
+		TestEqual(TEXT("the player's id"), Heard[0].Id, static_cast<int64>(7));
+		TestEqual(TEXT("the player's name"), Heard[0].Name, FString(TEXT("Bob")));
+		TestEqual(TEXT("the player's seat"), Heard[0].Seat, 1);
+		TestTrue(TEXT("the player is not connected"), !Heard[0].bConnected);
+		TestEqual(TEXT("the player's options"), Heard[0].OptionsJson, FString(TEXT("{\"skin\":\"blue\"}")));
+	}
+	TestTrue(TEXT("the session stays open"), !Host->IsClosed());
+	HostLink->Events.OnConnectFailed(HostLink->MePlayer);
+	TestEqual(TEXT("never about the host itself"), Heard.Num(), 1);
+	HostLink->Events.OnConnectFailed(Stuck);
+	TestEqual(TEXT("each time the link says so"), Heard.Num(), 2);
+	Host->Leave();
+	HostLink->Events.OnConnectFailed(Stuck);
+	TestEqual(TEXT("nothing after the session closed"), Heard.Num(), 2);
+
+	// a client
+	std::shared_ptr<FHandLink> ClientLink;
+	const TStrongObjectPtr<UGameFuseP2PSession> Client = MakeHandSession(2, 1, ClientLink);
+	TestTrue(TEXT("this session is a client"), !Client->IsHost());
+	int32 HeardOnClient = 0;
+	Client->OnConnectFailedNative.AddLambda([&HeardOnClient](const FGFP2PPlayer&) { ++HeardOnClient; });
+	ClientLink->Events.OnConnectFailed(Stuck);
+	TestEqual(TEXT("a client's game never hears On Connect Failed"), HeardOnClient, 0);
+	Client->Leave();
 	return true;
 }
 

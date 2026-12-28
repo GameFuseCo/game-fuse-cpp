@@ -84,6 +84,16 @@ public:
 	UPROPERTY(BlueprintAssignable, Category = "GameFuse|P2P Multiplayer")
 	FGFP2PEndFailedEvent OnEndFailed;
 
+	/**
+	 * On the host only, P2P setup only: a player was matched and has been in the room for 20 seconds,
+	 * but their direct connection to this game never opened (a strict NAT or a VPN can block it).
+	 * Fires once for that player; again only if they connected later and then got stuck again.
+	 * The session stays open and the player may still get through: wait, Kick them, or go on without them.
+	 * Never fires on a client or with the relay setup.
+	 */
+	UPROPERTY(BlueprintAssignable, Category = "GameFuse|P2P Multiplayer")
+	FGFP2PConnectFailedEvent OnConnectFailed;
+
 	/** C++ twins: they fire at the same moment as the events above and take a lambda (AddLambda) */
 	FGFP2PPlayersNative OnPlayersNative;
 	FGFP2PHostNative OnHostNative;
@@ -96,6 +106,7 @@ public:
 	FGFRoomEventNative OnReconnectedNative;
 	FGFRoomClosedNative OnClosedNative;
 	FGFP2PEndFailedNative OnEndFailedNative;
+	FGFP2PConnectFailedNative OnConnectFailedNative;
 
 #pragma endregion
 

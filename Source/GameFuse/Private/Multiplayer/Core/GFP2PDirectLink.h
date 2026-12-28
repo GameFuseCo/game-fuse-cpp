@@ -49,6 +49,8 @@ struct FP2PDirectConfig
 	double LostSeconds = 30;
 	/** How long a connection may stay 'disconnected' before it counts as lost. */
 	double DisconnectedSeconds = 5;
+	/** On the host: a player who is in the room and there this long with no open connection to the host is reported (connect failed). */
+	double ConnectFailedSeconds = 20;
 };
 
 class FP2PDirectLink : public IP2PLink, public std::enable_shared_from_this<FP2PDirectLink>
@@ -127,6 +129,13 @@ private:
 	std::map<int64_t, std::shared_ptr<FPeerSlot>> Clients;
 	std::string LastPlayersJson;
 	uint64_t ResendTimer = 0;
+	/** A player whose connection to this host is not open: the timer that reports them, and whether they were reported. */
+	struct FConnectWatch
+	{
+		uint64_t Timer = 0;
+		bool bReported = false; // stays true until their connection opens
+	};
+	std::map<int64_t, FConnectWatch> ConnectWatches;
 	bool bEnding = false;
 	int EndTried = 0;
 	uint64_t EndTimer = 0;
@@ -182,6 +191,9 @@ private:
 	void PostEnd(const Value& Body);
 	void CallFailed(const char* Call, const std::string& Error);
 	void DropAllClients();
+	void WatchConnects();
+	void StopConnectWatches();
+	void ConnectFailed(int64_t PlayerId);
 
 	void DropSlot(const std::shared_ptr<FPeerSlot>& Slot);
 	void WatchDisconnect(const std::shared_ptr<FPeerSlot>& Slot, bool bDisconnected, std::function<void()> Lost);

@@ -6,7 +6,8 @@
 #   UE_ROOT=/Users/Shared/Epic\ Games/UE_5.9 Tests/Interop/run_unreal_p2p_tests.sh
 #
 # It copies the plugin into a small project in a work folder, builds it for the editor, starts the
-# GameFuse multiplayer test stack and runs GameFuse.P2P.Direct.TwoSessions and GameFuse.P2P.Direct.Interop.
+# GameFuse multiplayer test stack and runs GameFuse.P2P.Session.ConnectFailed (which needs no stack),
+# GameFuse.P2P.Direct.TwoSessions and GameFuse.P2P.Direct.Interop.
 #
 #   UE_ROOT                    the engine (default /Users/Shared/Epic Games/UE_5.9)
 #   GAMEFUSE_MULTIPLAYER_DIR   game-fuse-rails/multiplayer (default ../game-fuse-rails/multiplayer)
@@ -95,6 +96,9 @@ node_result() {
 	NODE_PID=""
 }
 
+echo "== a session on a link made in the test"
+run_test "Unreal: On Connect Failed reaches the host's game" GameFuse.P2P.Session.ConnectFailed "$WORK/connect-failed.log"
+
 echo "== two Unreal sessions"
 run_test "Unreal: two sessions, direct, over WebRTC" GameFuse.P2P.Direct.TwoSessions "$WORK/two-sessions.log"
 
@@ -111,5 +115,5 @@ run_test "Unreal: host of a JavaScript SDK client" GameFuse.P2P.Direct.Interop "
 node_result "JavaScript SDK: client of an Unreal host" "$WORK/node-client.log"
 
 echo
-echo "$((5 - FAILED)) passed, $FAILED failed"
+echo "$((6 - FAILED)) passed, $FAILED failed"
 [ $FAILED -eq 0 ]

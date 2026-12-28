@@ -154,6 +154,9 @@ DECLARE_DYNAMIC_MULTICAST_DELEGATE_OneParam(FGFP2PRoundEvent, const FGFP2PRound&
 /** End did not go through: GameFuse did not save the results, and the session is still open. Error says why, in words */
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_OneParam(FGFP2PEndFailedEvent, const FString&, Error);
 
+/** On the host: a player was matched but could not connect to the host's game (a strict NAT or a VPN can block direct connections) */
+DECLARE_DYNAMIC_MULTICAST_DELEGATE_OneParam(FGFP2PConnectFailedEvent, const FGFP2PPlayer&, Player);
+
 // (Reconnecting / Reconnected use FGFRoomEvent; Closed uses FGFRoomClosedEvent, from GameFuseMultiplayerTypes.h.)
 
 /** C++ twins of the events above: bind with AddLambda / AddUObject, no UFUNCTION needed */
@@ -164,6 +167,7 @@ DECLARE_MULTICAST_DELEGATE_ThreeParams(FGFP2PMessageNative, const FString& /*Typ
 DECLARE_MULTICAST_DELEGATE_TwoParams(FGFP2PStateNative, const TSharedPtr<FJsonObject>& /*State*/, const TSharedPtr<FJsonObject>& /*Patch*/);
 DECLARE_MULTICAST_DELEGATE_OneParam(FGFP2PRoundNative, const FGFP2PRound& /*Round*/);
 DECLARE_MULTICAST_DELEGATE_OneParam(FGFP2PEndFailedNative, const FString& /*Error*/);
+DECLARE_MULTICAST_DELEGATE_OneParam(FGFP2PConnectFailedNative, const FGFP2PPlayer& /*Player*/);
 
 // ---- Callbacks ----
 

@@ -99,6 +99,18 @@ public:
 	bool IsSignedIn() const;
 
 	/**
+	 * The authentication token of the player this subsystem plays as (a guest's too), or empty when
+	 * nobody is signed in. Send it as the authentication-token header to call the GameFuse API as
+	 * this player, for example to read a leaderboard as a guest.
+	 */
+	UFUNCTION(BlueprintPure, Category = "GameFuse|P2P Multiplayer")
+	FString GetAuthenticationToken() const;
+
+	/** Whether the player this subsystem plays as is a guest (made by Sign In As Guest). False when nobody is signed in. */
+	UFUNCTION(BlueprintPure, Category = "GameFuse|P2P Multiplayer")
+	bool IsGuest() const;
+
+	/**
 	 * Plays as a guest. The first call makes a guest player; later calls (and later runs of the game)
 	 * reuse it, so a guest keeps their scores. The token is saved in GameUserSettings.ini.
 	 */

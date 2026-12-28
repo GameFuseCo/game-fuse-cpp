@@ -10,6 +10,7 @@ Everything public is a game instance subsystem under `Public/Subsystems/`:
   - Players stop calling GameFuse once they are connected: the core (`Private/Multiplayer/Core/GFP2PDirectLink`) calls the room's `sync` only while a player is still connecting, while the room still takes players, and after a connection drops.
   - `UGameFuseP2PSession::End` asks GameFuse first. `OnClosed` with `ended` follows when the results are saved; `OnEndFailed` (and `GetLastError`) when they are not, and the session stays open. A failed `Lock` or `Kick` also reaches `GetLastError` and the log.
   - On the relay setup every player's options are in `GetPlayers()`, as on the P2P setup.
+  - `UGameFuseP2PSession::OnConnectFailed` comes from the direct link (`FP2PDirectLink::WatchConnects`): on the host, a player who is in the room and present for `FP2PDirectConfig::ConnectFailedSeconds` (20) with no open connection is reported once, and again only after their connection opened and was lost again. The relay link never reports it.
   - A join the plan does not allow fails with `Error.Code` `plan_limit`; a platform with no engine WebRTC library fails direct joins with `no_direct` (the build prints one warning line for it).
   - Real WebRTC was run on a Mac with Unreal Engine 5.9 (`Tests/Interop/run_unreal_p2p_tests.sh`); the other platforms and engine versions are built but not run.
 

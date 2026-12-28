@@ -182,6 +182,16 @@ bool UGameFuseP2PMultiplayer::IsSignedIn() const
 	return Client && Client->IsSignedIn();
 }
 
+FString UGameFuseP2PMultiplayer::GetAuthenticationToken() const
+{
+	return Client ? GameFuseMPUnreal::ToFString(Client->Token()) : FString();
+}
+
+bool UGameFuseP2PMultiplayer::IsGuest() const
+{
+	return Client && Client->IsSignedIn() && Client->IsGuest();
+}
+
 void UGameFuseP2PMultiplayer::SignInAsGuest(FGFMultiplayerCallback Callback)
 {
 	TWeakObjectPtr<UGameFuseP2PMultiplayer> Weak(this);
