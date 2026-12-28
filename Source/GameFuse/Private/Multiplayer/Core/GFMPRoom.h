@@ -42,6 +42,8 @@ struct FPlayer
 	std::string Name;
 	int Seat = 0;
 	bool bConnected = true;
+	/** What the player joined with. Only a relay room (P2P Multiplayer) lists it; null otherwise. */
+	Value Options;
 };
 
 /** Retry timing for getting back into a room after a dropped connection. */
@@ -158,6 +160,9 @@ public:
 	 */
 	bool Send(const std::string& Type, const Value& Data, std::string* Error = nullptr);
 
+	/** The biggest message Send takes, in bytes (4 KB; the relay setup of P2P Multiplayer raises it). */
+	void SetMessageMaxBytes(size_t Bytes) { MessageMaxBytes = Bytes; }
+
 	/** Leaves on purpose. Room code hears playerLeft(..., 'quit'); this room closes with 'left'. */
 	void Leave();
 
@@ -191,6 +196,7 @@ private:
 	bool bReconnecting = false;
 	bool bClosed = false;
 	bool bReady = false;
+	size_t MessageMaxBytes = Reconnect::MessageMaxBytes;
 	std::string CloseDetail;
 	std::string ByeReason; // from the server's "bye": why it is about to close the socket
 	std::string SavedToken; // "roomId:token" of the latest connection

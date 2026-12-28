@@ -77,6 +77,7 @@ public:
 	explicit FPosixHttp(std::shared_ptr<FEventLoop> InLoop) :
 		Loop(std::move(InLoop)) {}
 	std::shared_ptr<GameFuseMP::IHttpCall> Post(const std::string& Url, const GameFuseMP::FHeaders& Headers, const std::string& Body, GameFuseMP::FHttpDone Done) override;
+	std::shared_ptr<GameFuseMP::IHttpCall> Get(const std::string& Url, const GameFuseMP::FHeaders& Headers, GameFuseMP::FHttpDone Done) override;
 
 	struct FRecord
 	{
@@ -90,6 +91,7 @@ public:
 private:
 
 	std::shared_ptr<FEventLoop> Loop;
+	std::shared_ptr<GameFuseMP::IHttpCall> Send(const char* Verb, const std::string& Url, const GameFuseMP::FHeaders& Headers, const std::string& Body, GameFuseMP::FHttpDone Done);
 };
 
 /** A WebSocket client (ws:// only) with a reader thread. */
@@ -150,6 +152,11 @@ public:
 	std::string HostUrl;
 	int64_t GameId = 0;
 	std::string GameToken;
+	/** The game set up for P2P Multiplayer (players connect directly), and the one for its relay setup. */
+	int64_t P2PGameId = 0;
+	std::string P2PGameToken;
+	int64_t RelayGameId = 0;
+	std::string RelayGameToken;
 
 private:
 

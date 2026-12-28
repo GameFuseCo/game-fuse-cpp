@@ -9,15 +9,19 @@
 set -e
 HERE="$(cd "$(dirname "$0")" && pwd)"
 ROOT="$(cd "$HERE/../.." && pwd)"
-CORE="$ROOT/Source/GameFuse/Private/Multiplayer/Core"
-ERRORS="$ROOT/Source/GameFuse/Private/Errors/Core"
-FILES="$ROOT/Source/GameFuse/Private/Files/Core"
+# (Relative paths from the repo root, so a folder name with a space in it does not split the compiler flags.)
+cd "$ROOT"
+HERE="Tests/Standalone"
+CORE="Source/GameFuse/Private/Multiplayer/Core"
+ERRORS="Source/GameFuse/Private/Errors/Core"
+FILES="Source/GameFuse/Private/Files/Core"
 BUILD="$HERE/build"
 CXX="${CXX:-clang++}"
 mkdir -p "$BUILD"
 
 CORE_FLAGS="-std=c++17 -O1 -g -Wall -Wextra -Wshadow -Wconversion -Wno-sign-conversion -Werror -fno-exceptions -fno-rtti"
-TEST_FLAGS="-std=c++17 -O1 -g -Wall -Wextra -Werror -I$CORE -I$ERRORS -I$FILES -DGFMP_REPO_ROOT=\"$ROOT\""
+TEST_FLAGS="-std=c++17 -O1 -g -Wall -Wextra -Werror -I$CORE -I$ERRORS -I$FILES "
+export GFMP_REPO_ROOT="$ROOT"
 
 OBJECTS=""
 for SOURCE in "$CORE"/*.cpp; do

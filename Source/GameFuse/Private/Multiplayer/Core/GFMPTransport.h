@@ -61,6 +61,19 @@ public:
 	 * There is no time limit beyond the platform's own: a matchmaking /join can wait minutes.
 	 */
 	virtual std::shared_ptr<IHttpCall> Post(const std::string& Url, const FHeaders& Headers, const std::string& Body, FHttpDone Done) = 0;
+	/**
+	 * GETs Url with Headers (P2P Multiplayer reads its setup with it). A platform that only
+	 * serves the room-code client may leave this out: the answer is then "not connected".
+	 */
+	virtual std::shared_ptr<IHttpCall> Get(const std::string& Url, const FHeaders& Headers, FHttpDone Done)
+	{
+		(void)Url;
+		(void)Headers;
+		FHttpResponse Response;
+		Response.Error = "this platform has no HTTP GET";
+		Done(Response);
+		return nullptr;
+	}
 };
 
 struct FWebSocketEvents
@@ -143,6 +156,8 @@ public:
 	std::map<std::string, std::string> Items;
 };
 
+class IP2PPeerFactory; // GFP2PPeer.h
+
 /** Everything the core uses from the outside world. */
 struct FPlatform
 {
@@ -153,6 +168,8 @@ struct FPlatform
 	std::shared_ptr<IStorage> Storage;
 	/** What Resume needs to get back into a room (`gamefuse.room.<gameId>`). */
 	std::shared_ptr<IStorage> SessionStorage;
+	/** Optional: makes the direct connections of P2P Multiplayer (WebRTC). Without it only its relay setup works. */
+	std::shared_ptr<IP2PPeerFactory> Peers;
 	/** Optional: diagnostic lines. */
 	std::function<void(const std::string& Line)> Log;
 };

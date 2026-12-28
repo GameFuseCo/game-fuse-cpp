@@ -3,7 +3,7 @@
   "Version": "0306000",
   "VersionName": "3.6.0",
   "FriendlyName": "GameFuse",
-  "Description": "GameFuse is a web service for game developers. Add sign-in, player data, leaderboards, an in-game store, friends, groups, chat, game rounds, realtime multiplayer and error logging, without setting up servers.",
+  "Description": "GameFuse is a web service for game developers. Add sign-in, player data, leaderboards, an in-game store, friends, groups, chat, game rounds, realtime multiplayer (on GameFuse's servers, or P2P between players) and error logging, without setting up servers.",
   "Category": "CodePlugins",
   "CreatedBy": "GameFuse",
   "CreatedByURL": "https://gamefuse.co/",

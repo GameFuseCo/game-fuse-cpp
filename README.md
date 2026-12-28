@@ -1,9 +1,10 @@
 # Welcome to GameFuse
 
-Use GameFuse in your UnrealEngine project to easily add authenticaion, user data, leaderboards, in game stores and more all without writing and hosting any servers, or writing any API code. Its never been easier to store your data online! GameFuse is always free for hobby and small indie projects. With larger usage there are metered usage fees.
+Use GameFuse in your UnrealEngine project to easily add authenticaion, user data, leaderboards, in game stores, realtime multiplayer (rooms that run on the GameFuse multiplayer server) and P2P Multiplayer (GameFuse matches the players and they send game data straight to each other) and more all without writing and hosting any servers, or writing any API code. Its never been easier to store your data online! GameFuse is always free for hobby and small indie projects. With larger usage there are metered usage fees.
 
 ## What's new
 
+- **3.6.0, P2P Multiplayer:** the new `UGameFuseP2PMultiplayer` subsystem and `UGameFuseP2PSession`, for C++ and Blueprints. GameFuse matches the players and makes the game round, the players send game data straight to each other, and one player's game is the host. No room code to upload and no multiplayer server to pay for. Direct connections use the WebRTC library that comes with Unreal Engine, so there is nothing extra to install. A match can mix Unreal, Unity and browser players. See [P2P Multiplayer](#p2p-multiplayer) below.
 - **3.6.0, sign in with Steam:** `UGameFuseUser::SignInWithSteam(Ticket, Callback)` (Blueprint node **Sign In With Steam**) signs a player in with their Steam account, with no email or password; their GameFuse account is made the first time. `UGameFuseUser::LinkSteam(Ticket, Callback)` (Blueprint node **Link Steam Account**) links a Steam account to the signed-in player, for players who already have an email account. `UGameFuseFriends::FetchSteamFriends(Callback, bForce)` (Blueprint node **Fetch Steam Friends**) gives the player's Steam friends who also play your game; its callback is `(bSuccess, SteamFriends, bPrivate)`, the answer is kept for 60 seconds, and `GetSteamFriendsUnavailableReason()` says why the list is empty for a player with no Steam account. `FGFUserData` has `SteamId`, `SteamName` and `SteamAvatarUrl`, and `UGameFuseUser::IsSteamUser(UserData)` (Blueprint node **Is Steam User**) tells whether a player has a Steam account. `GetLastErrorName()` on every subsystem (Blueprint node **Get Last Error Name**) gives the server's fixed name for a failure, for example `steam_ticket_refused`. `GameFuseUtilities::SteamTicketToHex` (Blueprint node **Steam Ticket To Hex**) turns the ticket's bytes into the hex text the sign in takes. The plugin does not need the Steamworks SDK itself. The Steam session ticket is never written to the output log. See [Sign in with Steam](#sign-in-with-steam).
 - **3.5.3:** Supports Unreal Engine 5.7, 5.8 and 5.9 (5.9 is new, 5.6 is dropped; 3.5.2 is the last version with a 5.6 download). Built with Unreal's `BuildPlugin` command on 5.7.4, 5.8.4 and 5.9.0. No code changes.
 - **3.5.2:** The plugin packages cleanly with Unreal's `BuildPlugin` command (the build the Fab store runs): `GameFuseUtilities.cpp` now includes the JSON writer headers it uses.
@@ -418,6 +419,175 @@ The error catcher is built the same way: `Source/GameFuse/Private/Errors/Core/` 
 Game files are built the same way too: `Source/GameFuse/Private/Files/Core/` is plain C++17 (which paths are allowed, the download address, the copies on the device with their etags, and what each server answer does), covered by the standalone unit tests named `files: ...`; `Source/GameFuse/Private/Files/GameFuseFilesPlatform.cpp` gives it `FHttpModule` and `IFileManager`.
 
 There are also Unreal automation tests for the core (`GameFuse.Multiplayer.Core.*` in the Session Frontend). The core the Unreal layer wraps is the code the standalone tests cover.
+
+## P2P Multiplayer
+
+With P2P Multiplayer, GameFuse matches the players and makes the game round, and the players then send game data straight to each other. One player's game is the **host**: it holds the shared state, and every other player talks only to the host. There is no room code to upload and no multiplayer server runs the match, so there is no multiplayer server to pay for. If the host leaves or drops, another player becomes the host and the match goes on.
+
+GameFuse is only called to get the players together. Once every player is connected and the room is locked (a room that fills is locked; the host can also call `Lock`), no player's game calls GameFuse again until a connection drops or the host calls `End`. On the P2P setup the only thing counted against your plan is matchmaking: each `JoinQueue`, `CreateRoom` or `JoinRoom` that puts a player in a seat. Messages, state changes and the number of players are not counted.
+
+It works from C++ and from Blueprints, and players on Unreal, Unity and the browser (the GameFuse JavaScript library) can be in the same match. Docs pages: [C++](https://docs.gamefuse.co/C%2B%2B%20Unreal%20Engine/p2p%20multiplayer/), [Blueprints](https://docs.gamefuse.co/Blueprints%20Unreal/p2p%20multiplayer/).
+
+### Setup
+
+1. On your game's **Multiplayer** tab in the GameFuse dashboard, choose **P2P**. If your players' networks block direct connections, choose **relay** instead: every message then goes through the GameFuse multiplayer server, which only passes it on. The game code is the same for both, and you can switch at any time.
+2. In Unreal, enable the GameFuse plugin. There is nothing else to install: direct connections use the WebRTC library that comes with Unreal Engine (data channels only, no audio or video). In C++, add `"GameFuse"` and `"Json"` to your module's Build.cs dependencies.
+
+Everything is on the `UGameFuseP2PMultiplayer` game instance subsystem. It uses the game id and token from `UGameFuseManager::SetUpGame` (or call `SetGame(Id, Token)`). A match you are in is a `UGameFuseP2PSession`. All callbacks and events fire on the game thread.
+
+Unreal Engine has WebRTC for Windows, Mac, Linux (x64), iOS and Android. On any other platform the P2P setup fails to join with `Error.Code` `no_direct`, and the relay setup works; `UGameFuseP2PMultiplayer::IsDirectSupported()` (Blueprint node **Is Direct Supported**) tells you which you have.
+
+### C++
+
+```cpp
+#include "Subsystems/GameFuseP2PMultiplayer.h"
+#include "Objects/GameFuseP2PSession.h"
+
+UGameFuseP2PMultiplayer* P2P = GetGameInstance()->GetSubsystem<UGameFuseP2PMultiplayer>();
+
+// 1. Sign in: as a guest (saved and reused on later runs), or as the player signed in with UGameFuseUser.
+P2P->SignInAsGuest(FGFMultiplayerCallback::CreateLambda([this, P2P](bool bSuccess, const FGFMultiplayerError& Error) {
+	if (!bSuccess) { UE_LOG(LogTemp, Error, TEXT("%s"), *Error.Message); return; }
+
+	// 2. Join a queue (or CreateRoom / JoinRoom(Code, ...)). The session comes back at once,
+	//    also when nobody else is there yet: OnPlayers tells when someone joins.
+	FGFP2PJoinOptions Options;
+	Options.MaxPlayers = 2;
+	Options.ClientVersion = TEXT("1");
+	Options.OptionsJson = TEXT("{\"skin\":\"red\"}");   // what the other players see on this player
+	P2P->JoinQueue(TEXT("1v1"), Options, FGFP2PJoinCallback::CreateLambda(
+		[this](bool bJoined, UGameFuseP2PSession* Session, const FGFMultiplayerError& JoinError) {
+			if (!bJoined) { UE_LOG(LogTemp, Error, TEXT("%s (%s)"), *JoinError.Message, *JoinError.Code); return; }
+
+			UE_LOG(LogTemp, Log, TEXT("In room %s, %s"), *Session->GetCode(), Session->IsHost() ? TEXT("I am the host") : TEXT("I am a client"));
+
+			// 3. Events. What arrives before you bind is kept and delivered when you do.
+			Session->OnMessageNative.AddWeakLambda(this, [Session](const FString& Type, const TSharedPtr<FJsonValue>& Data, const FGFP2PPlayer& From) {
+				// The host decides what happens and puts it in the shared state.
+				if (Session->IsHost() && Type == TEXT("score")) {
+					TSharedPtr<FJsonObject> Patch = MakeShared<FJsonObject>();
+					Patch->SetNumberField(FString::Printf(TEXT("score%d"), From.Seat), Data->AsNumber());
+					Session->UpdateState(Patch);      // only the keys that change
+				}
+			});
+			Session->OnStateNative.AddWeakLambda(this, [](const TSharedPtr<FJsonObject>& State, const TSharedPtr<FJsonObject>& Patch) {
+				// Every player gets this after every change, the host too. Draw the game from State.
+			});
+			Session->OnHostNative.AddWeakLambda(this, [](const FGFP2PPlayer& Host, bool bIsMe) {
+				// When the host is first known and whenever it changes. bIsMe: this game is the host now.
+			});
+			Session->OnClosedNative.AddWeakLambda(this, [](const FString& Reason, const FString& Detail) {
+				UE_LOG(LogTemp, Log, TEXT("session closed: %s"), *Reason);
+			});
+			// or, with a UFUNCTION(const FString& Reason, const FString& Detail):
+			// Session->OnClosed.AddDynamic(this, &AMyActor::HandleSessionClosed);
+
+			// 4. Messages: to the host, to one player, or to everyone else.
+			Session->Send(TEXT("score"), MakeShared<FJsonValueNumber>(3));
+			// Session->SendTo(PlayerId, TEXT("hi"), nullptr);
+			// Session->Broadcast(TEXT("emote"), MakeShared<FJsonValueString>(TEXT("wave")));
+		}));
+}));
+
+// Or: P2P->UseGameFuseUserToken();   // after UGameFuseUser::SignIn
+// Or: P2P->UseToken(AuthenticationToken);
+// Private rooms: P2P->CreateRoom(Options, Callback);   then share Session->GetCode()
+//                P2P->JoinRoom(TEXT("K7M2QX"), Options, Callback);
+// Stop waiting:  P2P->LeaveQueue();   (a session nobody else joined closes with "left")
+// Host only:     Session->SetState(State); Session->UpdateState(Patch); Session->Lock(); Session->Kick(PlayerId, TEXT("why"));
+//                Session->End(Results, TEXT(""));   // saves the results to the game round and closes the session for everyone
+// Leave:         Session->Leave();
+```
+
+Ending a match with results (host only):
+
+```cpp
+TArray<FGFP2PResult> Results;
+for (const FGFP2PPlayer& Player : Session->GetPlayers()) {
+	FGFP2PResult Result;
+	Result.UserId = Player.Id;
+	Result.Score = 10;      // set bHasScore = false to save no score
+	Result.Place = 1;       // 0 = not given
+	Results.Add(Result);
+}
+Session->OnEndFailedNative.AddWeakLambda(this, [](const FString& Error) {
+	// GameFuse did not save the results. Nobody was told the match ended: show Error, then call End again.
+});
+Session->End(Results, TEXT("{\"map\":\"forest\"}"));   // when GameFuse has saved them, every session closes with "ended"
+```
+
+`End` asks GameFuse first and tells the players only after GameFuse has answered. It returns true when the call is on its way. If GameFuse cannot be reached (three tries) or refuses the results, `OnEndFailed` fires with the reason, `GetLastError()` holds it too, and the session stays open for everyone.
+
+### Blueprints
+
+Get the **GameFuse P2P Multiplayer** subsystem from the game instance, then:
+
+- **Sign In As Guest**, **Use GameFuse User Token** or **Use Token**.
+- **Join Queue** (Queue, Options), **Create Room** (Options), **Join Room** (Code, Options), **Leave Queue**, **Get Open Sessions**. Options is a **GF P2P Join Options** struct: Max Players, Client Version and Options Json (this player's options as JSON text, for example `{"skin":"red"}`, or empty). Each join node has a callback with `bSuccess`, the `Session`, and an `Error` (Message, Code, Status).
+- On the session, bind **On Players**, **On Host** (Host, Is Me), **On Message** (Type, Data Json, From), **On State** (State Json, Patch Json), **On Round**, **On Reconnecting**, **On Reconnected**, **On Closed** (Reason, Detail).
+- On the session, call **Send (JSON)** (Type, Data Json), **Send To (JSON)** (Player Id, Type, Data Json), **Broadcast (JSON)** (Type, Data Json) and **Leave**. On the host also **Set State (JSON)**, **Update State (JSON)**, **Lock**, **Kick** (Player Id, Reason) and **End** (Results, Metadata Json).
+- On the session, read **Get Code**, **Get Transport**, **Get Me**, **Get Players**, **Get Host**, **Is Host**, **Get State (JSON)**, **Get Round**, **Is Reconnecting**, **Is Closed**, **Get Last Error**.
+- Settings: **Set Client Version**, **Set No Match Seconds**, **Set Ice Servers**, **Is Direct Supported**, **Set Game**, **Set Api Url** (only for a GameFuse other than gamefuse.co).
+
+Data crosses into Blueprints as JSON text, the same way as on `UGameFuseRoom`: `{"x":1}`, `[1,2]`, `"hi"`, `3`, `true` or empty for nothing. A node that sends or changes something returns false when it could not, and **Get Last Error** says why in words.
+
+### The session
+
+| Member (C++ / Blueprint node) | What it is |
+| --- | --- |
+| `GetCode()` / **Get Code** | the room's 6-character code; share it so friends can `JoinRoom` |
+| `GetTransport()` / **Get Transport** | `direct` (players connected to each other) or `relay` (through the GameFuse multiplayer server) |
+| `GetMe()`, `GetPlayers()`, `GetHost()` | `FGFP2PPlayer`: `Id` (the GameFuse user id), `Name`, `Seat`, `bConnected`, `OptionsJson` (and `Options` in C++). Every player's options are in the list, on the P2P setup and on the relay setup |
+| `IsHost()` / **Is Host** | whether this player's game is the host |
+| `GetState()` / **Get State (JSON)** | the shared state: a JSON object. Read it anywhere; only the host changes it. It is converted once for each change, and `GetState()` hands out the same object until the next change, so read it and do not change it |
+| `GetRound()` / **Get Round** | `FGFP2PRound`: `bHasRound`, `MultiplayerGameRoundId`, `GameRoundIds` (player id to game round id). GameFuse makes the round when the second player joins |
+| `Send(Type, Data)` / **Send (JSON)** | a message to the host (on the host: delivered to itself) |
+| `SendTo(PlayerId, Type, Data)` / **Send To (JSON)** | a message to one player |
+| `Broadcast(Type, Data)` / **Broadcast (JSON)** | a message to everyone else |
+| `SetState(State)` / **Set State (JSON)** | host only: replaces the whole state |
+| `UpdateState(Patch)` / **Update State (JSON)** | host only: changes part of it. The patch holds only the keys to change: objects merge key by key, `null` removes a key, anything else (lists too) replaces |
+| `Lock()` / **Lock** | host only: nobody else may join. With everyone connected, the players' games then stop calling GameFuse |
+| `Kick(PlayerId, Reason)` / **Kick** | host only: removes a player; their session closes with `kicked` |
+| `End(Results, MetadataJson)` / **End** | host only: saves each player's result (`FGFP2PResult`: `UserId`, `Score`, `bHasScore`, `Place`, `MetadataJson`) to their game round, then closes the session for everyone with `ended`. If GameFuse does not save them, `OnEndFailed` fires and the session stays open |
+| `Leave()` / **Leave** | leaves; the session closes with `left` |
+| `GetLastError()` / **Get Last Error** | why the last call returned false. Also set (and logged as a warning) when a `Lock`, `Kick` or `End` that returned true did not go through afterwards. A host-only call on a client returns false with `Only the host can ...` here |
+
+### Events
+
+| Event | Arguments | When |
+| --- | --- | --- |
+| `OnPlayers` / `OnPlayersNative` | `TArray<FGFP2PPlayer>` | someone joined, connected, dropped or left |
+| `OnHost` / `OnHostNative` | the host, `bIsMe` | the host is first known, and whenever it changes. `IsHost()` is already right |
+| `OnMessage` / `OnMessageNative` | type, data (JSON text / `FJsonValue`), the player who sent it | a message for this player |
+| `OnState` / `OnStateNative` | the state and the patch (JSON text / `FJsonObject`) | after every change, on the host too. The patch is empty (null in C++) when the whole state was replaced |
+| `OnRound` / `OnRoundNative` | `FGFP2PRound` | the game round was made, or a player was added to it |
+| `OnReconnecting` / `OnReconnectingNative` | | lost the host; the plugin is getting back to it, or the host is changing |
+| `OnReconnected` / `OnReconnectedNative` | | connected again |
+| `OnClosed` / `OnClosedNative` | reason, detail | `ended` (the host ended the match), `kicked`, `left` (you called Leave), `lost` (could not connect, could not get back in time, or GameFuse refused this player's calls; the detail says which), `no_match` (nobody else joined the queue in time) |
+| `OnEndFailed` / `OnEndFailedNative` | error | on the host: `End` did not go through (GameFuse could not be reached after three tries, or refused the results). The session is still open: call `End` again, or `Leave` |
+
+The plain names are for Blueprints and `AddDynamic` with a `UFUNCTION`; the `...Native` twins fire at the same moments and take a lambda. Message data and the state are converted only for what is bound (JSON text for the plain events, JSON objects for the `...Native` ones), so bind the one kind you use. Players, the host, messages (up to 200), the state, the round and closed that arrive before anything is bound are kept and delivered once something is.
+
+### Good to know
+
+- **The host decides.** Clients send the host what they want to do (`Send`); the host checks it, changes the state (`UpdateState`), and every player draws the game from the state. When the host changes, the new host keeps its copy of the state and the others get all of it again.
+- **Join errors** carry `Error.Code`: `not_enabled` (multiplayer is off for the game), `wrong_setup` (the game is not set to P2P or relay), `country_not_allowed`, `not_found` (no room with that code), `full`, `plan_limit` (the game's account has used its P2P matchmaking for the month; the plan on the GameFuse dashboard sets how many), `no_direct` (this platform cannot connect directly; use the relay setup), `cancelled` (after `LeaveQueue`), `busy` (too many calls; try again in a moment).
+- **When GameFuse is called.** While players are getting together: each join, and a `sync` call every second or two that carries the connection messages. Once every player is connected and the room is locked, nobody calls GameFuse. A dropped connection starts the calls again until that player is back. Clients get the game round (`GetRound`) from the host, so they do not ask GameFuse for it either.
+- **Limits:** 2 to 16 players (2 to 32 on relay). One message's data, or the whole state, is at most 48 KB as JSON, and a message's type and data together at most 64 KB. A player's options are at most 4 KB.
+- **A missed state change** mends itself: a client that sees a gap asks the host for the whole state (at most once a second), and the host sends it.
+- **Waiting in a queue:** a `JoinQueue` session nobody else joins closes with `no_match` after 180 seconds (`SetNoMatchSeconds`).
+- **While reconnecting**, a client's `Send` is dropped (it still returns true).
+- **Your own STUN or TURN servers:** `SetIceServers` (Blueprint node **Set Ice Servers**) takes a list of `FGFP2PIceServer` (`Urls`, `Username`, `Credential`), for example a TURN server for players behind strict networks. GameFuse gives STUN servers by default: they only help players find each other's addresses, and no game data passes through them.
+- **`End` only saves results to the game round.** Leaderboard entries, credits and items are added by each player's own game with the rest of the plugin, after `OnClosed` with `ended`.
+- The guest token is saved in `GameUserSettings.ini` under `[GameFuse.Multiplayer]`, the same guest as `UGameFuseMultiplayer`.
+
+### How it is built, and running the tests
+
+- The core is in `Source/GameFuse/Private/Multiplayer/Core/GFP2P*`, plain C++17 like the rest of the multiplayer core: the session (who is host, the frames between players, the shared state and its merge patch, the events), the direct link (the room's `sync` call while players are connecting, offers and answers, taking over as host) and the relay link (built on the room-code client). Direct connections are behind a small interface, `IP2PPeer`.
+- `Source/GameFuse/Private/Multiplayer/GameFuseP2PWebRTC.cpp` implements `IP2PPeer` with the engine's `WebRTC` module; `UGameFuseP2PMultiplayer` and `UGameFuseP2PSession` expose the core to C++ and Blueprints.
+- The standalone tests (`Tests/Standalone/run_tests.sh`, names starting `p2p`) run the core against the same test stack: the relay setup against the real multiplayer host, and the direct setup with the fake GameFuse API's real routes and connections made inside the test process (`Tests/Standalone/FakePeers.h`).
+- `Tests/Interop/run_unreal_p2p_tests.sh` (Mac) runs the automation tests `GameFuse.P2P.Direct.*` inside the editor: a match between two Unreal sessions over real WebRTC data channels, and a match between an Unreal session and a GameFuse JavaScript SDK player in Node, once with each as the host. It needs `node`, a checkout of `game-fuse-rails` and one of `game-fuse-js` (with `npm install` run) next to this repo, or `GAMEFUSE_MULTIPLAYER_DIR` and `GAMEFUSE_JS_DIR` pointing at them.
+- **What was run with real WebRTC:** those automation tests, on a Mac (Apple silicon) with Unreal Engine 5.9. Windows, Linux, iOS and Android, and Unreal Engine 5.7 and 5.8, use the same code and the same engine WebRTC library and are built, but the real-WebRTC tests have not been run on them. If the engine has no WebRTC library for the platform you build for, the build prints one warning line, direct joins answer `no_direct`, and the relay setup still works.
 
 ## License
 

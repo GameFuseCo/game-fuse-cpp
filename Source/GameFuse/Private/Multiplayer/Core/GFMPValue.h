@@ -99,6 +99,8 @@ public:
 	const Value* Find(const std::string& Key) const;
 	/** The member called Key, or a null value. */
 	const Value& Get(const std::string& Key) const;
+	/** The member called Key to change in place, or nullptr. */
+	Value* FindMutable(const std::string& Key);
 	/** Sets a member (a null value turns into an empty object first). Returns *this for chaining. */
 	Value& Set(const std::string& Key, Value Item);
 	/** Removes a member; returns whether it was there. */
