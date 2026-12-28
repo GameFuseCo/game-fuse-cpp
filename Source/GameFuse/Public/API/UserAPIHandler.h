@@ -24,6 +24,12 @@ public:
 
 	FGuid SignUp(const FString& Email, const FString& Password, const FString& PasswordConfirmation, const FString& Username, const int InGameId, const FString& InToken, const FGFApiCallback& Callback);
 	FGuid SignIn(const FString& Email, const FString& Password, const int InGameId, const FString& InToken, const FGFApiCallback& Callback);
+
+	/** Sign in with Steam. Ticket is the Steam session ticket as hex text; an empty Identity leaves the server's own ("gamefuse") */
+	FGuid SignInWithSteam(const FString& Ticket, const FString& Identity, const int InGameId, const FString& InToken, const FGFApiCallback& Callback);
+
+	/** Link the Steam account of the ticket to the signed-in player (POST /users/steam/link) */
+	FGuid LinkSteam(const FString& Ticket, const FString& Identity, const FGFUserData& UserData, const FGFApiCallback& Callback);
 	FGuid FetchUser(int32 UserId, const FGFApiCallback& InternalCallback);
 
 	//> User Requests

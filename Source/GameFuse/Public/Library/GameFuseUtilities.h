@@ -264,6 +264,18 @@ public:
 	 */
 	static bool ConvertJsonToFriendsList(TArray<FGFUserData>& OutFriends, const FString& JsonString);
 
+	/**
+	 * Converts the answer of GET /steam_friends into a list of players
+	 * @param OutFriends Array to store the player's Steam friends who also play this game
+	 * @param bOutPrivate Set to true when the player's Steam friends list is private (the list is then empty)
+	 * @param OutUnavailableReason The answer's "steam_friends_unavailable": empty when Steam friends could be read,
+	 *        else why the list is empty ("not_steam_player": the player has no Steam account linked;
+	 *        "steam_not_set_up": the game has no Steam App ID and Web API key on the dashboard)
+	 * @param JsonString The JSON string to convert
+	 * @return true if successful. The out values are only changed when it is.
+	 */
+	static bool ConvertJsonToSteamFriendsList(TArray<FGFUserData>& OutFriends, bool& bOutPrivate, FString& OutUnavailableReason, const FString& JsonString);
+
 #pragma endregion
 
 #pragma region Groups
@@ -391,11 +403,40 @@ public:
 	static FString RedactAuthToken(const FString& Text);
 
 	/**
+	 * Turns the bytes of a Steam session ticket into the hex text that SignInWithSteam and LinkSteam take
+	 * (two characters for each byte, for example bytes 0x14 0x00 0xAB give "1400ab").
+	 * With the Steamworks SDK: SteamTicketToHex(Response->m_rgubTicket, Response->m_cubTicket)
+	 * inside the GetTicketForWebApiResponse_t callback. Send the ticket straight away, and cancel it
+	 * (SteamUser()->CancelAuthTicket) when GameFuse has answered.
+	 * @param Ticket The first byte of the ticket
+	 * @param Length How many bytes the ticket has
+	 * @return The hex text; empty when Ticket is null or Length is 0 or less
+	 */
+	static FString SteamTicketToHex(const uint8* Ticket, int32 Length);
+
+	/** The same for a ticket kept in an array of bytes. */
+	static FString SteamTicketToHex(const TArray<uint8>& Ticket);
+
+	/**
 	 * The reason for a failed request in plain words: the server's text as it is, or the value of
 	 * "error" / "message" / "errors" when the server answered JSON. A web page or an empty answer
 	 * gives "The request failed (HTTP <code>)".
 	 */
 	static FString ExtractErrorMessage(const FString& ResponseBody, int32 ResponseCode);
+
+	/**
+	 * The server's fixed name for a failure: the text of "code" when the server answered a JSON
+	 * object such as {"error": "Steam refused the ticket", "code": "steam_ticket_refused"}.
+	 * Empty when the answer is not a JSON object or has no "code" text.
+	 */
+	static FString ExtractErrorName(const FString& ResponseBody);
+
+	/**
+	 * Whether this player has a Steam account on their GameFuse player: true when SteamId or
+	 * SteamName is not empty. (SteamId is only filled for the signed-in player and for Steam
+	 * friends; other players carry SteamName.)
+	 */
+	static bool IsSteamUser(const FGFUserData& UserData);
 
 	/**
 	 * Logs HTTP request details

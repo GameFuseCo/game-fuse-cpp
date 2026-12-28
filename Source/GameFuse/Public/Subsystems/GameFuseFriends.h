@@ -20,6 +20,12 @@ DECLARE_DELEGATE_OneParam(FGFFriendRequestCallback, const FGFFriendRequest&);
 DECLARE_DELEGATE_OneParam(FGFFriendRequestsCallback, const TArray<FGFFriendRequest>&);
 DECLARE_DELEGATE_OneParam(FGFFriendsCallback, const TArray<FGFUserData>&);
 DECLARE_DELEGATE_OneParam(FGFFriendActionCallback, bool);
+/**
+ * Whether the fetch worked, the player's Steam friends who also play this game, and whether their
+ * Steam friends list is private (the list is then empty). bSuccess is false when the request
+ * failed, when its answer could not be read and when nobody is signed in.
+ */
+DECLARE_DELEGATE_ThreeParams(FGFSteamFriendsCallback, bool /*bSuccess*/, const TArray<FGFUserData>& /*SteamFriends*/, bool /*bPrivate*/);
 
 // Blueprint callback is now using the standard FBP_GFApiCallback
 
@@ -98,6 +104,22 @@ public:
 	void BP_FetchUserFriendsList(int32 UserId, const FBP_GFApiCallback& Callback);
 
 	/**
+	 * Fetches the player's Steam friends who also play this game (Blueprint version).
+	 * When the callback runs with Success, Get Steam Friends List holds the list, Is Steam Friends
+	 * List Private tells whether the player's Steam friends list is private (the list is then empty)
+	 * and Get Steam Friends Unavailable Reason tells why the list is empty when the player has no
+	 * Steam account ("not_steam_player") or the game has no Steam settings ("steam_not_set_up").
+	 * The callback always runs: with Success false when the request fails and when nobody is signed
+	 * in (Get Last Error then says why).
+	 * The last answer is kept for 60 seconds: a call in that time runs the callback at once with
+	 * the kept answer and sends nothing. A call while a fetch is under way waits for that fetch.
+	 * @param Callback Blueprint callback executed when the request completes
+	 * @param bForce True to ask the server even when the kept answer is younger than 60 seconds
+	 */
+	UFUNCTION(BlueprintCallable, DisplayName = "Fetch Steam Friends", Category = "GameFuse|Friends")
+	void BP_FetchSteamFriends(const FBP_GFApiCallback& Callback, bool bForce = false);
+
+	/**
 	 * Fetches outgoing friend requests for the current user (Blueprint version)
 	 * @param Callback Blueprint callback executed when the request completes
 	 */
@@ -164,6 +186,39 @@ public:
 	
 	/** Fetch a list of all friends for a specific user */
 	FGuid FetchUserFriendsList(int32 UserId, FGFFriendsCallback TypedCallback);
+
+	/**
+	 * Fetches the player's Steam friends who also play this game (at most 200).
+	 *
+	 * The callback always runs, with (bSuccess, SteamFriends, bPrivate):
+	 * - bSuccess false: the request failed, its answer could not be read, or nobody is signed in.
+	 *   GetLastError(), GetLastErrorCode() and GetLastErrorName() say why. The list is empty.
+	 * - bSuccess true: SteamFriends is the list. It is empty when the player's Steam friends list is
+	 *   private (bPrivate is true), and when Steam friends are not there for this player:
+	 *   GetSteamFriendsUnavailableReason() is then "not_steam_player" (no Steam account linked) or
+	 *   "steam_not_set_up" (the game has no Steam settings on the dashboard).
+	 * After a success GetSteamFriendsList(), IsSteamFriendsListPrivate() and
+	 * GetSteamFriendsUnavailableReason() hold the same.
+	 *
+	 * The last answer is kept for 60 seconds: a call in that time runs the callback at once, before
+	 * this function returns, with the kept answer, and sends nothing. A call while a fetch is under
+	 * way sends nothing either: its callback runs when that fetch is answered. The kept answer is
+	 * dropped on sign in, on LogOut and when a Steam account is linked. (The server allows 12 fetches
+	 * a minute for each player and itself keeps Steam's answer for 5 minutes.)
+	 *
+	 * @param TypedCallback Callback executed when the request completes
+	 * @param bForce True to ask the server even when the kept answer is younger than 60 seconds
+	 * @return Request ID for tracking; the ID of the fetch under way when one is; not valid when
+	 *         nothing was sent (kept answer used, or nobody signed in)
+	 */
+	FGuid FetchSteamFriends(FGFSteamFriendsCallback TypedCallback, bool bForce = false);
+
+	/**
+	 * Drops the kept Steam friends answer, so the next FetchSteamFriends asks the server.
+	 * The answer of a fetch that is under way is then not kept, and its callbacks get bSuccess false.
+	 * The plugin calls this on sign in, on LogOut and when a Steam account is linked.
+	 */
+	void ClearSteamFriendsCache();
 	
 	/**
 	 * Fetches outgoing friend requests for the current user
@@ -187,6 +242,38 @@ public:
 	const TArray<FGFUserData>& GetFriendsList() const
 	{
 		return FriendsList;
+	}
+
+	/**
+	 * Gets the cached list of Steam friends who also play this game
+	 * @return The last fetched Steam friends list
+	 */
+	UFUNCTION(BlueprintCallable, Category = "GameFuse|Friends")
+	const TArray<FGFUserData>& GetSteamFriendsList() const
+	{
+		return SteamFriendsList;
+	}
+
+	/**
+	 * Whether the player's Steam friends list was private at the last Fetch Steam Friends
+	 * (Steam then gives no friends, so the list is empty)
+	 */
+	UFUNCTION(BlueprintPure, Category = "GameFuse|Friends")
+	bool IsSteamFriendsListPrivate() const
+	{
+		return bSteamFriendsListPrivate;
+	}
+
+	/**
+	 * Why the last fetched Steam friends list is empty though the fetch worked: the server's
+	 * "steam_friends_unavailable". Empty when Steam friends could be read; "not_steam_player" when
+	 * the player has no Steam account on their GameFuse player (sign in with Steam or link one);
+	 * "steam_not_set_up" when the game has no Steam App ID and Web API key on the dashboard.
+	 */
+	UFUNCTION(BlueprintPure, Category = "GameFuse|Friends")
+	FString GetSteamFriendsUnavailableReason() const
+	{
+		return SteamFriendsUnavailableReason;
 	}
 
 	/**
@@ -228,6 +315,17 @@ public:
 	}
 
 	/**
+	 * The server's fixed name for the last failed request, for example "steam_ticket_refused": the
+	 * "code" of a JSON error answer. Compare against this in code; the words of GetLastError() are
+	 * for showing. Empty when the last request worked or the server's answer had no "code".
+	 */
+	UFUNCTION(BlueprintPure, Category = "GameFuse|Friends")
+	FString GetLastErrorName() const
+	{
+		return RequestHandler ? RequestHandler->GetLastErrorName() : FString();
+	}
+
+	/**
 	 * Gets the request handler for direct API access
 	 * @return Pointer to the friends API handler
 	 */
@@ -245,6 +343,24 @@ private:
 	TArray<FGFUserData> FriendsList;
 	TArray<FGFFriendRequest> OutgoingRequests;
 	TArray<FGFFriendRequest> IncomingRequests;
+	TArray<FGFUserData> SteamFriendsList;
+	bool bSteamFriendsListPrivate = false;
+	FString SteamFriendsUnavailableReason;
+
+	// The Steam friends answer is kept for SteamFriendsCacheSeconds
+	static constexpr double SteamFriendsCacheSeconds = 60.0;
+	/** True while SteamFriendsList holds a server answer that may be given again without asking */
+	bool bSteamFriendsCached = false;
+	/** FPlatformTime::Seconds() when that answer came */
+	double SteamFriendsCachedAt = 0.0;
+	/** The player that answer is for */
+	int32 SteamFriendsCachedUserId = 0;
+	/** The server's answer as it came, for the Blueprint callback of a call served from the kept answer */
+	FGFAPIResponse SteamFriendsCachedResponse;
+	/** The fetch under way; not valid when there is none */
+	FGuid SteamFriendsRequestInFlight;
+	/** Goes up when the kept answer is dropped: an answer to a fetch sent before that is not kept */
+	int32 SteamFriendsGeneration = 0;
 
 	// Internal response handlers
 	/**
@@ -265,6 +381,17 @@ private:
 	 */
 	void HandleUserFriendsListResponse(FGFAPIResponse Response);
 	
+	/**
+	 * Handles responses for the Steam friends list
+	 * @param Response The API response to process
+	 * @param Generation SteamFriendsGeneration when the request was sent
+	 * @param UserId The player the request was sent for
+	 */
+	void HandleSteamFriendsResponse(FGFAPIResponse Response, int32 Generation, int32 UserId);
+
+	/** Starts or joins a Steam friends fetch for both the C++ and the Blueprint call */
+	FGuid FetchSteamFriendsInternal(const FGFSteamFriendsCallback& TypedCallback, const FBP_GFApiCallback& BlueprintCallback, bool bForce);
+
 	/**
 	 * Handles responses for outgoing friend requests
 	 * @param Response The API response to process
@@ -294,6 +421,9 @@ private:
 	TMap<FGuid, FGFFriendRequestsCallback> FriendRequestsCallbacks;
 	TMap<FGuid, FGFFriendsCallback> FriendsCallbacks;
 	TMap<FGuid, FGFFriendActionCallback> FriendActionCallbacks;
+	// A Steam friends fetch may have more than one caller waiting for it
+	TMap<FGuid, TArray<FGFSteamFriendsCallback>> SteamFriendsCallbacks;
+	TMap<FGuid, TArray<FBP_GFApiCallback>> SteamFriendsBlueprintCallbacks;
 
 	/** Map to store blueprint callbacks by request ID */
 	TMap<FGuid, FBP_GFApiCallback> BlueprintCallbacks;

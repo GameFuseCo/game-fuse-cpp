@@ -259,6 +259,82 @@ public:
 	FGuid SignIn(const FGFGameData& GameData, const FString& Email, const FString& Password, FGFUserDataCallback TypedCallback);
 
 	/**
+	 * Signs the player in with their Steam account.
+	 *
+	 * The game gets a session ticket from Steam itself with the Steamworks SDK: check SteamUser()
+	 * for null, call SteamUser()->GetAuthTicketForWebApi("gamefuse"), check the returned handle
+	 * against k_HAuthTicketInvalid, then wait for the GetTicketForWebApiResponse_t callback. Pass the
+	 * ticket here as hex text; GameFuseUtilities::SteamTicketToHex makes the hex text from the bytes.
+	 * Ask Steam for a new ticket for each sign in and send it straight away; a ticket that is
+	 * cancelled, expired, for another app or made with another text is refused (401). When GameFuse
+	 * has answered, cancel the ticket: SteamUser()->CancelAuthTicket(TicketHandle).
+	 *
+	 * The player's GameFuse account is made the first time they sign in. Afterwards the plugin is
+	 * signed in exactly as after SignIn, and the user data has SteamId, SteamName and SteamAvatarUrl.
+	 * A Steam sign in does not replace the player's authentication token: a token from an earlier
+	 * sign in, on this or another device, keeps working.
+	 * To give a player who already has an email account their Steam sign in, use LinkSteam.
+	 *
+	 * The game needs its Steam App ID and Steam Web API key in the Steam Integration tab of its page in the
+	 * GameFuse dashboard. The key must be a Steamworks publisher Web API key. Valve's test App ID 480
+	 * does not work: test with your own App ID.
+	 *
+	 * When the callback gets false, GetLastError() has the server's words, GetLastErrorCode() the HTTP
+	 * code and GetLastErrorName() the server's fixed name: game_not_found (404), game_disabled (402),
+	 * steam_not_set_up, steam_bad_ticket_format, steam_bad_identity, steam_key_refused (422),
+	 * steam_ticket_refused, steam_ticket_reused (401), steam_busy, steam_unavailable (503: try again
+	 * later). Too many tries give 429 with no name.
+	 *
+	 * @param Ticket The Steam session ticket as hex text
+	 * @param TypedCallback Callback function to handle the response
+	 * @param Identity The text that was passed to GetAuthTicketForWebApi. Leave empty when it was "gamefuse"
+	 * @return Unique identifier for tracking this request
+	 */
+	FGuid SignInWithSteam(const FString& Ticket, FGFUserDataCallback TypedCallback, const FString& Identity = TEXT(""));
+
+	/**
+	 * Signs the player in with their Steam account, for the game in GameData.
+	 *
+	 * @param GameData The game (id and API token) to sign in to
+	 * @param Ticket The Steam session ticket as hex text
+	 * @param TypedCallback Callback function to handle the response
+	 * @param Identity The text that was passed to GetAuthTicketForWebApi. Leave empty when it was "gamefuse"
+	 * @return Unique identifier for tracking this request
+	 */
+	FGuid SignInWithSteam(const FGFGameData& GameData, const FString& Ticket, FGFUserDataCallback TypedCallback, const FString& Identity = TEXT(""));
+
+	/**
+	 * Links a Steam account to the signed-in player, so that SignInWithSteam with that Steam
+	 * account signs this player in from then on.
+	 *
+	 * For a player who has an email account already: sign them in by email once (SignIn), then call
+	 * this with a new Steam ticket (got the same way as for SignInWithSteam). Their score, credits,
+	 * attributes and friends stay as they are.
+	 *
+	 * On success the callback gets true and the current user data, in which SteamId, SteamName and
+	 * SteamAvatarUrl are now filled; the saved sign in is updated too, and the kept Steam friends
+	 * answer is dropped. The callback always runs: it gets false when the request fails and when
+	 * nobody is signed in. GetLastErrorName() then is steam_already_linked (409: that Steam account
+	 * belongs to another player of this game), player_already_linked (409: this player has another
+	 * Steam account) or one of the names of SignInWithSteam.
+	 *
+	 * @param Ticket The Steam session ticket as hex text
+	 * @param TypedCallback Callback function to handle the response
+	 * @param Identity The text that was passed to GetAuthTicketForWebApi. Leave empty when it was "gamefuse"
+	 * @return Unique identifier for tracking this request; not valid when nothing was sent
+	 */
+	FGuid LinkSteam(const FString& Ticket, FGFUserDataCallback TypedCallback, const FString& Identity = TEXT(""));
+
+	/**
+	 * Whether this player has a Steam account on their GameFuse player: true when SteamId or
+	 * SteamName is not empty. SteamId is only filled for the signed-in player and for Steam friends
+	 * (FetchSteamFriends); every other player the plugin gives you carries SteamName and
+	 * SteamAvatarUrl only.
+	 */
+	UFUNCTION(BlueprintPure, DisplayName = "Is Steam User", Category = "GameFuse|User")
+	static bool IsSteamUser(const FGFUserData& UserData);
+
+	/**
 	 * Fetches user data for a specific user ID.
 	 * 
 	 * Retrieves the complete user data for the specified user ID.
@@ -690,6 +766,48 @@ public:
 	void BP_SignIn(const FString& Email, const FString& Password, FBP_GFApiCallback Callback);
 
 	/**
+	 * Blueprint wrapper for sign in with Steam.
+	 *
+	 * Signs the player in with their Steam account. The player's GameFuse account is made the first time.
+	 * The game needs its Steam App ID and Steam Web API key (a Steamworks publisher Web API key) in
+	 * the Steam Integration tab of its page in the GameFuse dashboard. Valve's test App ID 480 does not work.
+	 * Use a new ticket for each sign in and send it straight away. When the callback reports a failure,
+	 * Get Last Error Name gives the server's fixed name for it (for example steam_ticket_refused).
+	 *
+	 * @param Ticket The Steam session ticket as hex text (Steam Ticket To Hex makes it from the ticket's bytes)
+	 * @param Identity The text that was passed to Steam's GetAuthTicketForWebApi. Leave empty when it was "gamefuse"
+	 * @param Callback Blueprint callback to handle the response
+	 */
+	UFUNCTION(BlueprintCallable, DisplayName = "Sign In With Steam", Category = "GameFuse|User")
+	void BP_SignInWithSteam(const FString& Ticket, const FString& Identity, FBP_GFApiCallback Callback);
+
+	/**
+	 * Blueprint wrapper for linking a Steam account to the signed-in player.
+	 *
+	 * After this, Sign In With Steam with that Steam account signs this player in. For a player who
+	 * has an email account already: Sign In by email once, then call this with a new Steam ticket.
+	 * On success Get Current User Data has Steam Id, Steam Name and Steam Avatar Url filled.
+	 * The callback always runs: with Success false when the request fails and when nobody is signed in
+	 * (Get Last Error says why; Get Last Error Name is steam_already_linked or player_already_linked
+	 * when the Steam account or the player is linked already).
+	 *
+	 * @param Ticket The Steam session ticket as hex text (Steam Ticket To Hex makes it from the ticket's bytes)
+	 * @param Identity The text that was passed to Steam's GetAuthTicketForWebApi. Leave empty when it was "gamefuse"
+	 * @param Callback Blueprint callback to handle the response
+	 */
+	UFUNCTION(BlueprintCallable, DisplayName = "Link Steam Account", Category = "GameFuse|User")
+	void BP_LinkSteam(const FString& Ticket, const FString& Identity, FBP_GFApiCallback Callback);
+
+	/**
+	 * Turns the bytes of a Steam session ticket into the hex text that Sign In With Steam and Link Steam Account take.
+	 *
+	 * @param Ticket The bytes of the ticket
+	 * @return The hex text, two characters for each byte
+	 */
+	UFUNCTION(BlueprintPure, DisplayName = "Steam Ticket To Hex", Category = "GameFuse|User")
+	static FString BP_SteamTicketToHex(const TArray<uint8>& Ticket);
+
+	/**
 	 * Blueprint wrapper for adding score.
 	 * 
 	 * Increases the current user's score by the specified amount.
@@ -966,6 +1084,17 @@ public:
 	}
 
 	/**
+	 * The server's fixed name for the last failed request, for example "steam_ticket_refused": the
+	 * "code" of a JSON error answer. Compare against this in code; the words of GetLastError() are
+	 * for showing. Empty when the last request worked or the server's answer had no "code".
+	 */
+	UFUNCTION(BlueprintPure, Category = "GameFuse|User")
+	FString GetLastErrorName() const
+	{
+		return RequestHandler ? RequestHandler->GetLastErrorName() : FString();
+	}
+
+	/**
 	 * Gets the internal API request handler.
 	 * 
 	 * Returns the UserAPIHandler instance used for making API requests.
@@ -994,6 +1123,21 @@ protected:
 	 * @return True if the response was processed successfully
 	 */
 	bool HandleUserDataResponse(FGFAPIResponse Response, bool bUpdateCurrentUser = false);
+
+	/** Handles the answer of a sign up or sign in: drops the kept Steam friends, then HandleUserDataResponse */
+	bool HandleSignInResponse(const FGFAPIResponse& Response);
+
+	/** Handles the answer of LinkSteam: takes over the Steam fields into the current user data and saves them */
+	void HandleLinkSteamResponse(FGFAPIResponse Response);
+
+	/** Sends the LinkSteam request for the C++ and the Blueprint call; both callbacks also run when nothing is sent */
+	FGuid LinkSteamInternal(const FString& Ticket, const FString& Identity, const FGFUserDataCallback& TypedCallback, const FBP_GFApiCallback& BlueprintCallback);
+
+	/** Saves CurrentUserData (token and Steam fields included) to the sign-in save slot */
+	void SaveCurrentUserData() const;
+
+	/** Drops the Steam friends answer kept by the GameFuse Friends subsystem */
+	void ClearSteamFriendsCache() const;
 	
 	/**
 	 * Handles store items response from API calls.

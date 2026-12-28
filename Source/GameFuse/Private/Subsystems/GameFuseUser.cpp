@@ -11,6 +11,7 @@
 #include "Library/GameFuseLog.h"
 #include "Library/GameFuseUtilities.h"
 #include "Objects/GameFuseSignData.h"
+#include "Subsystems/GameFuseFriends.h"
 #include "Subsystems/GameFuseManager.h"
 
 #pragma region Subsystem Initialization
@@ -92,7 +93,7 @@ FGuid UGameFuseUser::SignUp(const FGFGameData& GameData, const FString& Email, c
 {
 	FGFApiCallback InternalCallback;
 	InternalCallback.AddLambda([this](const FGFAPIResponse& Response) {
-		HandleUserDataResponse(Response, true);
+		HandleSignInResponse(Response);
 	});
 
 	FGuid RequestId = RequestHandler->SignUp(Email, Password, PasswordConfirmation, Username, GameData.Id, GameData.Token, InternalCallback);
@@ -112,7 +113,7 @@ FGuid UGameFuseUser::SignIn(const FGFGameData& GameData, const FString& Email, c
 {
 	FGFApiCallback InternalCallback;
 	InternalCallback.AddLambda([this](const FGFAPIResponse& Response) {
-		HandleUserDataResponse(Response, true);
+		HandleSignInResponse(Response);
 	});
 
 	FGuid RequestId = RequestHandler->SignIn(Email, Password, GameData.Id, GameData.Token, InternalCallback);
@@ -120,6 +121,71 @@ FGuid UGameFuseUser::SignIn(const FGFGameData& GameData, const FString& Email, c
 		UserDataCallbacks.Add(RequestId, TypedCallback);
 	}
 	return RequestId;
+}
+
+FGuid UGameFuseUser::SignInWithSteam(const FString& Ticket, FGFUserDataCallback TypedCallback, const FString& Identity)
+{
+	const FGFGameData& GameData = GameFuseManager->GetGameData();
+	return SignInWithSteam(GameData, Ticket, TypedCallback, Identity);
+}
+
+FGuid UGameFuseUser::SignInWithSteam(const FGFGameData& GameData, const FString& Ticket, FGFUserDataCallback TypedCallback, const FString& Identity)
+{
+	FGFApiCallback InternalCallback;
+	InternalCallback.AddLambda([this](const FGFAPIResponse& Response) {
+		HandleSignInResponse(Response);
+	});
+
+	FGuid RequestId = RequestHandler->SignInWithSteam(Ticket, Identity, GameData.Id, GameData.Token, InternalCallback);
+	if (TypedCallback.IsBound()) {
+		UserDataCallbacks.Add(RequestId, TypedCallback);
+	}
+	return RequestId;
+}
+
+FGuid UGameFuseUser::LinkSteam(const FString& Ticket, FGFUserDataCallback TypedCallback, const FString& Identity)
+{
+	return LinkSteamInternal(Ticket, Identity, TypedCallback, FBP_GFApiCallback());
+}
+
+FGuid UGameFuseUser::LinkSteamInternal(const FString& Ticket, const FString& Identity, const FGFUserDataCallback& TypedCallback, const FBP_GFApiCallback& BlueprintCallback)
+{
+	if (!IsSignedIn()) {
+		// Nothing is sent, but the caller is still told
+		const FString Reason = TEXT("User must be signed in to link a Steam account");
+		UE_LOG(LogGameFuse, Error, TEXT("%s"), *Reason);
+		RequestHandler->SetLastError(Reason);
+		TypedCallback.ExecuteIfBound(false, FGFUserData());
+		BlueprintCallback.ExecuteIfBound(FGFAPIResponse(false, Reason));
+		return FGuid();
+	}
+
+	FGFApiCallback InternalCallback;
+	InternalCallback.AddLambda([this](const FGFAPIResponse& Response) {
+		HandleLinkSteamResponse(Response);
+	});
+
+	const FGuid RequestId = RequestHandler->LinkSteam(Ticket, Identity, CurrentUserData, InternalCallback);
+	if (!RequestId.IsValid()) {
+		const FString Reason = TEXT("The link Steam account request could not be sent");
+		RequestHandler->SetLastError(Reason);
+		TypedCallback.ExecuteIfBound(false, FGFUserData());
+		BlueprintCallback.ExecuteIfBound(FGFAPIResponse(false, Reason));
+		return RequestId;
+	}
+
+	if (TypedCallback.IsBound()) {
+		UserDataCallbacks.Add(RequestId, TypedCallback);
+	}
+	if (BlueprintCallback.IsBound()) {
+		BlueprintCallbacks.Add(RequestId, BlueprintCallback);
+	}
+	return RequestId;
+}
+
+bool UGameFuseUser::IsSteamUser(const FGFUserData& UserData)
+{
+	return GameFuseUtilities::IsSteamUser(UserData);
 }
 
 FGuid UGameFuseUser::FetchUser(const int32 UserId, FGFUserDataCallback TypedCallback)
@@ -147,6 +213,9 @@ void UGameFuseUser::LogOut(const FString& SaveSlotName)
 	LocalAttributes.Empty();
 	PurchasedStoreItems.Empty();
 	LeaderboardEntries.Empty();
+
+	// The kept Steam friends are the signed-out player's
+	ClearSteamFriendsCache();
 
 	if (UGameplayStatics::DoesSaveGameExist(SaveSlotName, 0)) {
 		UGameplayStatics::DeleteGameInSlot(SaveSlotName, 0);
@@ -528,6 +597,26 @@ void UGameFuseUser::BP_SignIn(const FString& Email, const FString& Password, FBP
 	}
 }
 
+void UGameFuseUser::BP_SignInWithSteam(const FString& Ticket, const FString& Identity, FBP_GFApiCallback Callback)
+{
+	FGFUserDataCallback TypedCallback;
+	FGuid RequestId = SignInWithSteam(Ticket, TypedCallback, Identity);
+	if (Callback.IsBound()) {
+		BlueprintCallbacks.Add(RequestId, Callback);
+	}
+}
+
+void UGameFuseUser::BP_LinkSteam(const FString& Ticket, const FString& Identity, FBP_GFApiCallback Callback)
+{
+	// The callback also runs when nothing is sent (nobody signed in)
+	LinkSteamInternal(Ticket, Identity, FGFUserDataCallback(), Callback);
+}
+
+FString UGameFuseUser::BP_SteamTicketToHex(const TArray<uint8>& Ticket)
+{
+	return GameFuseUtilities::SteamTicketToHex(Ticket);
+}
+
 void UGameFuseUser::BP_AddCredits(const int32 Credits, FBP_GFApiCallback Callback)
 {
 	FGFUserDataCallback TypedCallback;
@@ -719,6 +808,63 @@ void UGameFuseUser::BP_RemoveAttributes(const TArray<FString>& AttributeKeys, FB
 
 #pragma region Response Handlers
 
+void UGameFuseUser::ClearSteamFriendsCache() const
+{
+	if (const UGameInstance* GameInstance = GetGameInstance()) {
+		if (UGameFuseFriends* GameFuseFriends = GameInstance->GetSubsystem<UGameFuseFriends>()) {
+			GameFuseFriends->ClearSteamFriendsCache();
+		}
+	}
+}
+
+void UGameFuseUser::SaveCurrentUserData() const
+{
+	// The whole of CurrentUserData is saved: the token, and with it SteamId, SteamName and
+	// SteamAvatarUrl, so a player restored at the next start is still known as a Steam player
+	UGameFuseSaveData* SaveGameInstance = Cast<UGameFuseSaveData>(UGameplayStatics::CreateSaveGameObject(UGameFuseSaveData::StaticClass()));
+	SaveGameInstance->UserData = CurrentUserData;
+
+	UGameplayStatics::SaveGameToSlot(SaveGameInstance, "GameFuseSaveSlot", 0);
+}
+
+bool UGameFuseUser::HandleSignInResponse(const FGFAPIResponse& Response)
+{
+	if (Response.bSuccess) {
+		// Another player may be signed in from here on: their Steam friends are not the kept ones
+		ClearSteamFriendsCache();
+	}
+	return HandleUserDataResponse(Response, true);
+}
+
+void UGameFuseUser::HandleLinkSteamResponse(FGFAPIResponse Response)
+{
+	FGFUserData Linked;
+	bool bSuccess = Response.bSuccess;
+	if (!bSuccess) {
+		UE_LOG(LogGameFuse, Error, TEXT("Link Steam account failed: %s"), *Response.ResponseStr);
+	} else if (!GameFuseUtilities::ConvertJsonToUserData(Linked, Response.ResponseStr) || Linked.Id != CurrentUserData.Id) {
+		// Not this player's user object (or the player signed out while the request was under way)
+		bSuccess = false;
+		Response.bSuccess = false;
+		RequestHandler->SetLastError(TEXT("The server's answer could not be read as the signed-in player"), Response.ResponseCode);
+		UE_LOG(LogGameFuse, Error, TEXT("Failed to parse the link Steam account answer"));
+	} else {
+		CurrentUserData.SteamId = Linked.SteamId;
+		CurrentUserData.SteamName = Linked.SteamName;
+		CurrentUserData.SteamAvatarUrl = Linked.SteamAvatarUrl;
+		SaveCurrentUserData();
+		// The kept Steam friends answer says "not_steam_player"; that is no longer so
+		ClearSteamFriendsCache();
+		UE_LOG(LogGameFuse, Log, TEXT("Steam account linked to user %d"), CurrentUserData.Id);
+	}
+
+	FGFUserDataCallback TypedCallback;
+	if (UserDataCallbacks.RemoveAndCopyValue(Response.RequestId, TypedCallback)) {
+		TypedCallback.ExecuteIfBound(bSuccess, bSuccess ? CurrentUserData : FGFUserData());
+	}
+	ExecuteBlueprintCallback(Response);
+}
+
 bool UGameFuseUser::HandleUserDataResponse(FGFAPIResponse Response, bool bUpdateCurrentUser)
 {
 	if (!Response.bSuccess) {
@@ -748,7 +894,16 @@ bool UGameFuseUser::HandleUserDataResponse(FGFAPIResponse Response, bool bUpdate
 		// Update current user data (for sign in/up operations)
 		// Preserve existing authentication token if the new data doesn't have one
 		FString ExistingAuthToken = CurrentUserData.AuthenticationToken;
+		const FGFUserData PreviousUserData = CurrentUserData;
 		CurrentUserData = NewUserData;
+
+		// An answer about the same player that leaves the Steam fields out (a score or credits
+		// update, for example) does not make them stop being a Steam player
+		if (PreviousUserData.Id == CurrentUserData.Id && !GameFuseUtilities::IsSteamUser(CurrentUserData)) {
+			CurrentUserData.SteamId = PreviousUserData.SteamId;
+			CurrentUserData.SteamName = PreviousUserData.SteamName;
+			CurrentUserData.SteamAvatarUrl = PreviousUserData.SteamAvatarUrl;
+		}
 		
 		// If the new data doesn't have an auth token, keep the existing one
 		if (CurrentUserData.AuthenticationToken.IsEmpty() && !ExistingAuthToken.IsEmpty()) {
@@ -771,10 +926,7 @@ bool UGameFuseUser::HandleUserDataResponse(FGFAPIResponse Response, bool bUpdate
 	}
 
 	// Save current user data to persistent storage
-	UGameFuseSaveData* SaveGameInstance = Cast<UGameFuseSaveData>(UGameplayStatics::CreateSaveGameObject(UGameFuseSaveData::StaticClass()));
-	SaveGameInstance->UserData = CurrentUserData;
-
-	UGameplayStatics::SaveGameToSlot(SaveGameInstance, "GameFuseSaveSlot", 0);
+	SaveCurrentUserData();
 
 	// Execute the specific callback for this request if it exists
 	// For current user operations, return CurrentUserData; for fetch operations, return LastFetchedUserData

@@ -133,6 +133,7 @@ void UAPIRequestHandler::HandleResponse(FHttpRequestPtr Request, FHttpResponsePt
 		// No answer at all (no connection, timeout): code 0
 		LastError = TEXT("No answer from the server. Check the internet connection.");
 		LastErrorCode = 0;
+		LastErrorName.Reset();
 		if (ResponseDelegates.Contains(RequestId)) {
 			// Copy: a listener may start a new request, which changes the map
 			const FGFApiCallback Delegate = ResponseDelegates[RequestId];
@@ -153,9 +154,11 @@ void UAPIRequestHandler::HandleResponse(FHttpRequestPtr Request, FHttpResponsePt
 	if (!bSuccessfulAndValid) {
 		LastError = TEXT("No answer from the server. Check the internet connection.");
 		LastErrorCode = ResponseCode;
+		LastErrorName.Reset();
 	} else if (!bIsGoodResponse) {
 		LastError = GameFuseUtilities::ExtractErrorMessage(Response->GetContentAsString(), ResponseCode);
 		LastErrorCode = ResponseCode;
+		LastErrorName = GameFuseUtilities::ExtractErrorName(Response->GetContentAsString());
 	}
 
 	// Retrieve and execute the response delegate
@@ -201,16 +204,18 @@ void UAPIRequestHandler::AddCommonHeaders(FHttpRequestPtr HttpRequest)
 	}
 }
 
-void UAPIRequestHandler::SetLastError(const FString& Message, const int32 Code)
+void UAPIRequestHandler::SetLastError(const FString& Message, const int32 Code, const FString& Name)
 {
 	LastError = Message;
 	LastErrorCode = Code;
+	LastErrorName = Name;
 }
 
 void UAPIRequestHandler::ClearLastError()
 {
 	LastError.Reset();
 	LastErrorCode = 0;
+	LastErrorName.Reset();
 }
 
 // Generate a unique ID for the request

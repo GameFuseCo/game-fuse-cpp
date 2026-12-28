@@ -4,6 +4,7 @@ Use GameFuse in your UnrealEngine project to easily add authenticaion, user data
 
 ## What's new
 
+- **3.6.0, sign in with Steam:** `UGameFuseUser::SignInWithSteam(Ticket, Callback)` (Blueprint node **Sign In With Steam**) signs a player in with their Steam account, with no email or password; their GameFuse account is made the first time. `UGameFuseUser::LinkSteam(Ticket, Callback)` (Blueprint node **Link Steam Account**) links a Steam account to the signed-in player, for players who already have an email account. `UGameFuseFriends::FetchSteamFriends(Callback, bForce)` (Blueprint node **Fetch Steam Friends**) gives the player's Steam friends who also play your game; its callback is `(bSuccess, SteamFriends, bPrivate)`, the answer is kept for 60 seconds, and `GetSteamFriendsUnavailableReason()` says why the list is empty for a player with no Steam account. `FGFUserData` has `SteamId`, `SteamName` and `SteamAvatarUrl`, and `UGameFuseUser::IsSteamUser(UserData)` (Blueprint node **Is Steam User**) tells whether a player has a Steam account. `GetLastErrorName()` on every subsystem (Blueprint node **Get Last Error Name**) gives the server's fixed name for a failure, for example `steam_ticket_refused`. `GameFuseUtilities::SteamTicketToHex` (Blueprint node **Steam Ticket To Hex**) turns the ticket's bytes into the hex text the sign in takes. The plugin does not need the Steamworks SDK itself. The Steam session ticket is never written to the output log. See [Sign in with Steam](#sign-in-with-steam).
 - **3.5.3:** Supports Unreal Engine 5.7, 5.8 and 5.9 (5.9 is new, 5.6 is dropped; 3.5.2 is the last version with a 5.6 download). Built with Unreal's `BuildPlugin` command on 5.7.4, 5.8.4 and 5.9.0. No code changes.
 - **3.5.2:** The plugin packages cleanly with Unreal's `BuildPlugin` command (the build the Fab store runs): `GameFuseUtilities.cpp` now includes the JSON writer headers it uses.
 - **3.5.1:** `LeaveGroup` works (it called the wrong address), reading a player's multiplayer game rounds no longer crashes the game, and `GetCredits()` is right straight after `PurchaseStoreItem` and `RemoveStoreItem`. Multiplayer on gamefuse.co: when a room ends, `OnClosed` gives the real reason (`ended`, `kicked`, `error`, `no_match`) and no longer `lost`.
@@ -26,7 +27,7 @@ Use GameFuse in your UnrealEngine project to easily add authenticaion, user data
  - After creating your account, add your first game and note the ID and API Token.
  - With this setup, you can now connect via your game client.  
  - [Download](https://github.com/GameFuseCo/game-fuse-cpp) the plugin source and unzip it, or get it from the [Fab Store](https://www.fab.com/listings/b541509e-d123-4785-b26e-ac2a3ed89ea1). Add it to your Unreal project as `Plugins/GameFuse` and enable it inside the engine.
- - The plugin (3.5.3) supports Unreal Engine 5.7, 5.8 and 5.9. The [releases page](https://github.com/GameFuseCo/game-fuse-cpp/releases) has one zip for each version. The GitHub download is source code, so Unreal builds it when you open the project. You need Visual Studio (Windows) or Xcode (Mac) installed.
+ - The plugin (3.6.0) supports Unreal Engine 5.7, 5.8 and 5.9. The [releases page](https://github.com/GameFuseCo/game-fuse-cpp/releases) has one zip for each version. The GitHub download is source code, so Unreal builds it when you open the project. You need Visual Studio (Windows) or Xcode (Mac) installed.
  - If you want to use it in C++, add `"GameFuse"` and `"Json"` to your `Project.Build.cs`.
  - Full docs: https://docs.gamefuse.co
 
@@ -42,6 +43,176 @@ Use GameFuse in your UnrealEngine project to easily add authenticaion, user data
  *  Copyright (c) 2023-11-06 GameFuse
  *  MIT License. See LICENSE.
  
+
+## Sign in with Steam
+
+Players of a Steam game can sign in to GameFuse with their Steam account: no email, no password. The first time, GameFuse makes their account; after that the same Steam account always gets the same GameFuse player, with the same score, credits, attributes and friends.
+
+Before you start: open your game's page on the GameFuse dashboard and, in the **Steam Integration** tab, put in your **Steam App ID** and your **Steam Web API key**. The key must be a Steamworks **publisher** Web API key (Steamworks > Users & Permissions > Manage Groups), not the key of a personal Steam account. Valve's test App ID 480 does not work, because nobody outside Valve has its publisher key: test with your own App ID. Without the two settings the sign in fails with `steam_not_set_up`.
+
+The plugin does not include or need the Steamworks SDK. Your game asks Steam for a session ticket, turns its bytes into hex text and hands that text to the plugin. GameFuse then checks the ticket with Steam.
+
+C++ with the Steamworks SDK (your game's module needs `"Steamworks"` in its Build.cs, and Steam must be running):
+
+```cpp
+#include "Subsystems/GameFuseUser.h"
+#include "Subsystems/GameFuseFriends.h"
+#include "Library/GameFuseUtilities.h"
+#include "steam/steam_api.h"
+
+// Not a UCLASS: STEAM_CALLBACK does not go inside one. Keep one of these alive until GameFuse
+// has answered (for example as a TSharedPtr member of your game instance).
+class FSteamSignIn : public TSharedFromThis<FSteamSignIn>
+{
+public:
+    explicit FSteamSignIn(UGameInstance* InGameInstance) : GameInstance(InGameInstance) {}
+    ~FSteamSignIn() { CancelTicket(); }
+
+    // 1. Ask Steam for a ticket. The text must be "gamefuse".
+    //    False when Steam is not running or gave no ticket handle.
+    bool Start()
+    {
+        if (SteamUser() == nullptr) { UE_LOG(LogTemp, Warning, TEXT("Steam is not running")); return false; }
+        CancelTicket();
+        TicketHandle = SteamUser()->GetAuthTicketForWebApi("gamefuse");
+        if (TicketHandle == k_HAuthTicketInvalid) { UE_LOG(LogTemp, Warning, TEXT("Steam gave no ticket")); return false; }
+        return true;
+    }
+
+private:
+    // 2. Steam answers here (your game must call SteamAPI_RunCallbacks() every frame;
+    //    Unreal's Steam plugins already do).
+    STEAM_CALLBACK(FSteamSignIn, OnTicket, GetTicketForWebApiResponse_t);
+
+    // 6. When GameFuse has answered, the ticket has done its work: give it back to Steam.
+    void CancelTicket()
+    {
+        if (TicketHandle != k_HAuthTicketInvalid && SteamUser() != nullptr) {
+            SteamUser()->CancelAuthTicket(TicketHandle);
+        }
+        TicketHandle = k_HAuthTicketInvalid;
+    }
+
+    TWeakObjectPtr<UGameInstance> GameInstance;
+    HAuthTicket TicketHandle = k_HAuthTicketInvalid;
+};
+
+void FSteamSignIn::OnTicket(GetTicketForWebApiResponse_t* Response)
+{
+    if (TicketHandle == k_HAuthTicketInvalid || Response->m_hAuthTicket != TicketHandle) { return; }
+    if (Response->m_eResult != k_EResultOK || !GameInstance.IsValid()) {
+        UE_LOG(LogTemp, Warning, TEXT("Steam gave no ticket"));
+        CancelTicket();
+        return;
+    }
+
+    // 3. The ticket's bytes as hex text: m_cubTicket bytes of m_rgubTicket.
+    const FString Ticket = GameFuseUtilities::SteamTicketToHex(Response->m_rgubTicket, Response->m_cubTicket);
+
+    // 4. Sign in straight away (after SetUpGame has finished).
+    UGameFuseUser* User = GameInstance->GetSubsystem<UGameFuseUser>();
+    UGameFuseFriends* Friends = GameInstance->GetSubsystem<UGameFuseFriends>();
+    TWeakPtr<FSteamSignIn> WeakThis = AsShared();
+    User->SignInWithSteam(Ticket, FGFUserDataCallback::CreateLambda([WeakThis, User, Friends](bool bSuccess, const FGFUserData& Player)
+    {
+        // GameFuse has answered: cancel the ticket, whatever the answer.
+        if (const TSharedPtr<FSteamSignIn> This = WeakThis.Pin()) { This->CancelTicket(); }
+
+        if (!bSuccess) {
+            // Words for the log, the HTTP code, and the server's fixed name to compare against
+            UE_LOG(LogTemp, Warning, TEXT("%s (%d, %s)"), *User->GetLastError(), User->GetLastErrorCode(), *User->GetLastErrorName());
+            return;
+        }
+
+        UE_LOG(LogTemp, Log, TEXT("Signed in as %s, Steam name %s, Steam ID %s"), *Player.Username, *Player.SteamName, *Player.SteamId);
+
+        // 5. The player's Steam friends who also play this game.
+        Friends->FetchSteamFriends(FGFSteamFriendsCallback::CreateLambda([Friends](bool bFetched, const TArray<FGFUserData>& SteamFriends, bool bPrivate)
+        {
+            if (!bFetched) { UE_LOG(LogTemp, Warning, TEXT("No Steam friends: %s"), *Friends->GetLastError()); return; }
+            if (bPrivate) { UE_LOG(LogTemp, Log, TEXT("This player's Steam friends list is private")); return; }
+            for (const FGFUserData& Friend : SteamFriends) {
+                UE_LOG(LogTemp, Log, TEXT("%s (%s) score %d"), *Friend.SteamName, *Friend.Username, Friend.Score);
+            }
+        }));
+    }));
+}
+```
+
+Keep it as `TSharedPtr<FSteamSignIn> SteamSignIn = MakeShared<FSteamSignIn>(GetGameInstance());` and call `SteamSignIn->Start()`.
+
+### The ticket
+
+Ask Steam for a new ticket for each sign in and send it straight away; a ticket that is cancelled, expired, for another app or made with another text is refused (401). Check `SteamUser()` for null before you use it (it is null when Steam is not running or `SteamAPI_Init` failed) and check the handle that `GetAuthTicketForWebApi` returns against `k_HAuthTicketInvalid`. When GameFuse has answered, cancel the ticket: `SteamUser()->CancelAuthTicket(TicketHandle);`. Do not cancel it sooner: Steam refuses a cancelled ticket.
+
+If you pass another text than `"gamefuse"` to `GetAuthTicketForWebApi`, pass the same text as the third argument: `SignInWithSteam(Ticket, Callback, TEXT("my-text"))`.
+
+### After the sign in
+
+After `SignInWithSteam` the plugin is signed in just as after `SignIn`: `IsSignedIn()` is true, the sign in is saved for the next start, and score, credits, attributes, leaderboards, friends, groups, chat and `UGameFuseMultiplayer::UseGameFuseUserToken()` all work.
+
+- A Steam sign in does not replace the player's authentication token. A token from an earlier sign in, on this or another device, keeps working.
+- `GetCurrentUserData()` has `SteamId` (the 64-bit Steam ID as text), `SteamName` and `SteamAvatarUrl`. They are in the saved sign in too, so at the next start the restored player is still known as a Steam player.
+- `SteamId` is only filled for the signed-in player and for Steam friends (`FetchSteamFriends`). Every other player the plugin gives you (friends, group members, chat participants, fetched users, leaderboard players) has `SteamName` and `SteamAvatarUrl` when they have a Steam account, and an empty `SteamId`.
+- `UGameFuseUser::IsSteamUser(UserData)` (also `GameFuseUtilities::IsSteamUser`) is true when `SteamId` or `SteamName` is not empty, so it works for both.
+- A player made by a Steam sign in has no email: `email` in the server's answer is an empty text (`FGFUserData` has no email field; you see it in the Blueprint callback's response text).
+
+### Players who already have an email account
+
+`SignInWithSteam` makes a new GameFuse player for a Steam account it has not seen. To move an existing email player to Steam, sign them in by email once, then link:
+
+```cpp
+// The player is signed in (SignIn by email, or a saved sign in). Ticket: a new Steam ticket, got as above.
+User->LinkSteam(Ticket, FGFUserDataCallback::CreateLambda([User](bool bSuccess, const FGFUserData& Player)
+{
+    // (cancel the Steam ticket here too)
+    if (!bSuccess) {
+        if (User->GetLastErrorName() == TEXT("steam_already_linked")) { /* that Steam account belongs to another player of this game */ }
+        else if (User->GetLastErrorName() == TEXT("player_already_linked")) { /* this player has another Steam account */ }
+        return;
+    }
+    UE_LOG(LogTemp, Log, TEXT("%s is now linked to Steam account %s"), *Player.Username, *Player.SteamId);
+}));
+```
+
+From then on `SignInWithSteam` with that Steam account signs this same player in. On success the current user data and the saved sign in get the Steam fields. The callback always runs; it gets `false` at once when nobody is signed in. `LinkSteam` takes the same optional third argument as `SignInWithSteam`.
+
+### Steam friends
+
+`FetchSteamFriends(Callback, bForce = false)` calls back with `(bSuccess, SteamFriends, bPrivate)`:
+
+- `bSuccess` is false when the request failed, when the answer could not be read, and when nobody is signed in (the callback then runs at once). `GetLastError()`, `GetLastErrorCode()` and `GetLastErrorName()` on the Friends subsystem say why.
+- `bPrivate` is true when the player's Steam friends list is private: Steam gives nothing, so the list is empty.
+- The list is also empty, with `bSuccess` true, when Steam friends are not there for this player. `GetSteamFriendsUnavailableReason()` then says why: `not_steam_player` (the player has no Steam account: sign in with Steam or link one) or `steam_not_set_up` (the game has no Steam settings on the dashboard). It is empty when Steam friends could be read.
+- After a success, `GetSteamFriendsList()`, `IsSteamFriendsListPrivate()` and `GetSteamFriendsUnavailableReason()` hold the same.
+
+The plugin keeps the last answer for 60 seconds. A call in that time runs the callback at once with the kept answer and sends nothing (the returned request ID is then not valid). Pass `bForce` as true to ask the server anyway. A call made while a fetch is under way never sends a second request: it waits for the answer of the first. The kept answer is dropped when a player signs in, on `LogOut` and after `LinkSteam`. The server gives at most 200 friends, allows 12 fetches a minute for each player (429 after that) and itself keeps Steam's answer for 5 minutes, so a new Steam friend can take that long to show up, with `bForce` too.
+
+Steam friends are apart from GameFuse friends (`FetchMyFriendsList`): nobody has to send or accept a request.
+
+### When it fails
+
+`GetLastError()` has the server's words (for a log or a message), `GetLastErrorCode()` the HTTP code and `GetLastErrorName()` the server's fixed name for the failure. The words may change; compare against the name.
+
+| Code | Name | Why |
+| --- | --- | --- |
+| 404 | `game_not_found` | the game id or API token is wrong |
+| 402 | `game_disabled` | the game is disabled |
+| 422 | `steam_not_set_up` | the Steam App ID and Steam Web API key are not in the game's Steam Integration tab |
+| 422 | `steam_bad_ticket_format` | the ticket is not hex text |
+| 422 | `steam_bad_identity` | the third argument (the text passed to `GetAuthTicketForWebApi`) is not usable |
+| 422 | `steam_key_refused` | Steam refused the game's Web API key: it must be a Steamworks publisher key for this App ID |
+| 401 | `steam_ticket_refused` | Steam refused the ticket: cancelled, expired, for another app, or made with another text than the one passed |
+| 401 | `steam_ticket_reused` | GameFuse has had this ticket already: ask Steam for a new one |
+| 409 | `steam_already_linked` | `LinkSteam`: that Steam account belongs to another player of this game |
+| 409 | `player_already_linked` | `LinkSteam`: this player has another Steam account |
+| 503 | `steam_busy`, `steam_unavailable` | GameFuse could not ask Steam just now; try again later (the answer has a `Retry-After` header) |
+| 429 | (none) | too many tries; wait and try again. The answer is plain text, so there is no name |
+| 0 | (none) | no answer from the server, or nothing was sent because nobody is signed in |
+
+### Blueprints
+
+On the GameFuse User subsystem: **Sign In With Steam** and **Link Steam Account** (Ticket, Identity, Callback; leave Identity empty), **Steam Ticket To Hex** (an array of bytes to the hex text), **Is Steam User** (a user data struct to true or false) and **Get Last Error Name**. On the GameFuse Friends subsystem: **Fetch Steam Friends** (Callback, Force), then **Get Steam Friends List**, **Is Steam Friends List Private** and **Get Steam Friends Unavailable Reason**. The callbacks of **Fetch Steam Friends** and **Link Steam Account** always run, with Success false when nobody is signed in. The Steam fields are on the user data struct as **Steam Id**, **Steam Name** and **Steam Avatar Url**. Blueprints have no node of their own for getting the ticket from Steam: get it in C++ as above, or from a Steam plugin that gives you the ticket of `GetAuthTicketForWebApi` (and cancel it there when GameFuse has answered).
 
 ## Catch errors
 

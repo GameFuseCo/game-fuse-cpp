@@ -80,6 +80,22 @@ struct GAMEFUSE_API FGFUserData
 	UPROPERTY(BlueprintReadOnly, Category = "GameFuse|UserData")
 	FString LastLogin = "0000-00-00";
 
+	/**
+	 * The player's 64-bit Steam ID as text (for example "76561198000000001"). Only filled for the
+	 * signed-in player's own data and for Steam friends (FetchSteamFriends); empty for every other
+	 * player, and for a player with no Steam account
+	 */
+	UPROPERTY(BlueprintReadOnly, Category = "GameFuse|UserData")
+	FString SteamId = "";
+
+	/** The player's name on Steam. Empty when the player has no Steam account (did not sign in with Steam or link one) */
+	UPROPERTY(BlueprintReadOnly, Category = "GameFuse|UserData")
+	FString SteamName = "";
+
+	/** Address of the player's Steam profile picture. Empty when the player has no Steam account */
+	UPROPERTY(BlueprintReadOnly, Category = "GameFuse|UserData")
+	FString SteamAvatarUrl = "";
+
 	bool operator==(const FGFUserData& Other) const
 	{
 		return Id == Other.Id && Username == Other.Username;

@@ -98,6 +98,15 @@ FGuid UFriendsAPIHandler::GetUserFriendsList(const int32 UserId, const FGFUserDa
 	return SendRequest(ApiEndpoint, "GET", Callback);
 }
 
+FGuid UFriendsAPIHandler::GetSteamFriends(const FGFUserData& UserData, const FGFApiCallback& Callback)
+{
+	if (!VerifyUserData(UserData)) {
+		return FGuid();
+	}
+	SetAuthHeader(UserData.AuthenticationToken);
+	return SendRequest("/steam_friends", "GET", Callback);
+}
+
 FGuid UFriendsAPIHandler::GetOutgoingFriendRequests(const FGFUserData& UserData, const FGFApiCallback& Callback)
 {
 	if (!VerifyUserData(UserData)) {

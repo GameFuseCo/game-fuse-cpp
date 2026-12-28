@@ -10,6 +10,9 @@
 #include "Misc/AutomationTest.h"
 #include "Library/GameFuseStructLibrary.h"
 #include "Library/GameFuseUtilities.h"
+#include "Kismet/GameplayStatics.h"
+#include "Objects/GameFuseSignData.h"
+#include "Subsystems/GameFuseUser.h"
 
 // Reading answers and writing log lines. These tests need no server.
 BEGIN_DEFINE_SPEC(GameFuseUtilitiesSpec, "GameFuseTests.GameFuseUtilities",
@@ -138,6 +141,172 @@ void GameFuseUtilitiesSpec::Define()
 		});
 	});
 
+	Describe("Sign in with Steam", [this]() {
+		It("turns the bytes of a Steam ticket into hex text", [this]() {
+			const uint8 Bytes[] = {0x14, 0x00, 0x00, 0x00, 0xAB, 0xCD, 0xEF, 0x09, 0xFF, 0x7F, 0x80};
+			TestEqual("pointer and length",
+					  GameFuseUtilities::SteamTicketToHex(Bytes, 11),
+					  FString(TEXT("14000000abcdef09ff7f80")));
+
+			TestEqual("only the first bytes when the length is shorter",
+					  GameFuseUtilities::SteamTicketToHex(Bytes, 2),
+					  FString(TEXT("1400")));
+
+			TArray<uint8> Array;
+			Array.Append(Bytes, 11);
+			TestEqual("array of bytes", GameFuseUtilities::SteamTicketToHex(Array), FString(TEXT("14000000abcdef09ff7f80")));
+
+			TArray<uint8> Every;
+			for (int32 Value = 0; Value < 256; ++Value) {
+				Every.Add(static_cast<uint8>(Value));
+			}
+			const FString EveryHex = GameFuseUtilities::SteamTicketToHex(Every);
+			TestEqual("two characters for each byte", EveryHex.Len(), 512);
+			TestTrue("starts with 000102", EveryHex.StartsWith(TEXT("000102"), ESearchCase::CaseSensitive));
+			TestTrue("ends with fdfeff", EveryHex.EndsWith(TEXT("fdfeff"), ESearchCase::CaseSensitive));
+
+			TestEqual("no bytes", GameFuseUtilities::SteamTicketToHex(TArray<uint8>()), FString());
+			TestEqual("null pointer", GameFuseUtilities::SteamTicketToHex(nullptr, 8), FString());
+			TestEqual("length 0", GameFuseUtilities::SteamTicketToHex(Bytes, 0), FString());
+			TestEqual("length below 0", GameFuseUtilities::SteamTicketToHex(Bytes, -3), FString());
+		});
+
+		It("reads the Steam fields of a player", [this]() {
+			FGFUserData Steam;
+			TestTrue("sign in with Steam answer", GameFuseUtilities::ConvertJsonToUserData(Steam, FString(TEXT(R"JSON({"id":7,"username":"dune","credits":5,"score":9,"email":"steam-76561198000000001@example.com","is_new_user":true,"last_login":"2026-12-28","number_of_logins":1,"authentication_token":"abcd1234","steam_id":"76561198000000001","steam_name":"Dune Rider","steam_avatar_url":"https://avatars.steamstatic.com/abc_full.jpg"})JSON"))));
+			TestEqual("id", Steam.Id, 7);
+			TestEqual("username", Steam.Username, FString(TEXT("dune")));
+			TestEqual("token", Steam.AuthenticationToken, FString(TEXT("abcd1234")));
+			TestEqual("Steam ID keeps all its digits", Steam.SteamId, FString(TEXT("76561198000000001")));
+			TestEqual("Steam name", Steam.SteamName, FString(TEXT("Dune Rider")));
+			TestEqual("Steam avatar", Steam.SteamAvatarUrl, FString(TEXT("https://avatars.steamstatic.com/abc_full.jpg")));
+
+			FGFUserData Plain;
+			TestTrue("a player who did not sign in with Steam", GameFuseUtilities::ConvertJsonToUserData(Plain, FString(TEXT(R"JSON({"id":8,"username":"amy","credits":0,"score":0})JSON"))));
+			TestEqual("no Steam ID", Plain.SteamId, FString());
+			TestEqual("no Steam name", Plain.SteamName, FString());
+			TestEqual("no Steam avatar", Plain.SteamAvatarUrl, FString());
+
+			FGFUserData Nulls;
+			TestTrue("null Steam fields", GameFuseUtilities::ConvertJsonToUserData(Nulls, FString(TEXT(R"JSON({"id":9,"username":"bob","steam_id":"76561198000000002","steam_name":null,"steam_avatar_url":null})JSON"))));
+			TestEqual("Steam ID", Nulls.SteamId, FString(TEXT("76561198000000002")));
+			TestEqual("null name is empty", Nulls.SteamName, FString());
+			TestEqual("null avatar is empty", Nulls.SteamAvatarUrl, FString());
+		});
+
+		It("reads the list of Steam friends", [this]() {
+			TArray<FGFUserData> Friends;
+			bool bPrivate = true;
+			FString Unavailable = TEXT("old");
+			TestTrue("two friends", GameFuseUtilities::ConvertJsonToSteamFriendsList(Friends, bPrivate, Unavailable, TEXT(R"JSON({"steam_friends":[
+				{"id":1,"username":"amy","credits":3,"score":4,"email":"a@example.com","is_new_user":false,"steam_id":"76561198000000001","steam_name":"Amy","steam_avatar_url":"https://avatars.steamstatic.com/a.jpg"},
+				{"id":2,"username":"bob","credits":0,"score":0,"email":"b@example.com","is_new_user":false,"steam_id":"76561198000000002","steam_name":"Bob","steam_avatar_url":"https://avatars.steamstatic.com/b.jpg"}],
+				"steam_friends_private":false,"steam_friends_unavailable":null})JSON")));
+			TestEqual("two friends in the list", Friends.Num(), 2);
+			TestFalse("not private", bPrivate);
+			TestEqual("null unavailable reason is empty", Unavailable, FString());
+			if (Friends.Num() == 2) {
+				TestEqual("first id", Friends[0].Id, 1);
+				TestEqual("first credits", Friends[0].Credits, 3);
+				TestEqual("first Steam name", Friends[0].SteamName, FString(TEXT("Amy")));
+				TestEqual("second username", Friends[1].Username, FString(TEXT("bob")));
+				TestEqual("second Steam ID", Friends[1].SteamId, FString(TEXT("76561198000000002")));
+				TestEqual("second Steam avatar", Friends[1].SteamAvatarUrl, FString(TEXT("https://avatars.steamstatic.com/b.jpg")));
+			}
+
+			TestTrue("private list", GameFuseUtilities::ConvertJsonToSteamFriendsList(Friends, bPrivate, Unavailable, TEXT(R"JSON({"steam_friends":[],"steam_friends_private":true})JSON")));
+			TestEqual("private: the old list is emptied", Friends.Num(), 0);
+			TestTrue("private", bPrivate);
+			TestEqual("private: no unavailable reason", Unavailable, FString());
+
+			TestTrue("empty list", GameFuseUtilities::ConvertJsonToSteamFriendsList(Friends, bPrivate, Unavailable, TEXT(R"JSON({"steam_friends":[]})JSON")));
+			TestEqual("empty", Friends.Num(), 0);
+			TestFalse("not private when the field is missing", bPrivate);
+			TestEqual("no reason when the field is missing", Unavailable, FString());
+
+			TestTrue("not a Steam player", GameFuseUtilities::ConvertJsonToSteamFriendsList(Friends, bPrivate, Unavailable, TEXT(R"JSON({"steam_friends":[],"steam_friends_private":false,"steam_friends_unavailable":"not_steam_player"})JSON")));
+			TestEqual("not a Steam player: empty", Friends.Num(), 0);
+			TestEqual("not a Steam player: reason", Unavailable, FString(TEXT("not_steam_player")));
+
+			TestTrue("Steam not set up", GameFuseUtilities::ConvertJsonToSteamFriendsList(Friends, bPrivate, Unavailable, TEXT(R"JSON({"steam_friends":[],"steam_friends_unavailable":"steam_not_set_up"})JSON")));
+			TestEqual("Steam not set up: reason", Unavailable, FString(TEXT("steam_not_set_up")));
+
+			TestFalse("an error answer is not a list", GameFuseUtilities::ConvertJsonToSteamFriendsList(Friends, bPrivate, Unavailable, TEXT(R"JSON({"error":"nope"})JSON")));
+			TestFalse("text that is not JSON", GameFuseUtilities::ConvertJsonToSteamFriendsList(Friends, bPrivate, Unavailable, TEXT("oops")));
+			TestEqual("a failed read leaves the reason as it was", Unavailable, FString(TEXT("steam_not_set_up")));
+		});
+
+		It("reads another player's Steam name without a Steam ID", [this]() {
+			FGFUserData Other;
+			TestTrue("another player", GameFuseUtilities::ConvertJsonToUserData(Other, FString(TEXT(R"JSON({"id":12,"username":"cy","credits":1,"score":2,"steam_name":"Cy","steam_avatar_url":"https://avatars.steamstatic.com/c.jpg"})JSON"))));
+			TestEqual("no Steam ID", Other.SteamId, FString());
+			TestEqual("Steam name", Other.SteamName, FString(TEXT("Cy")));
+			TestTrue("still a Steam user", GameFuseUtilities::IsSteamUser(Other));
+		});
+
+		It("reads a sign in with Steam answer with an empty email", [this]() {
+			FGFUserData Steam;
+			TestTrue("full sign-in answer", GameFuseUtilities::ConvertJsonToUserData(Steam, FString(TEXT(R"JSON({"id":7,"username":"dune","credits":5,"score":9,"email":"","is_new_user":true,"last_login":"2026-12-28","number_of_logins":3,"authentication_token":"abcd1234","steam_id":"76561198000000001","steam_name":"Dune Rider","steam_avatar_url":"https://avatars.steamstatic.com/abc_full.jpg"})JSON"))));
+			TestEqual("id", Steam.Id, 7);
+			TestEqual("number of logins", Steam.NumberOfLogins, 3);
+			TestEqual("token", Steam.AuthenticationToken, FString(TEXT("abcd1234")));
+			TestEqual("Steam ID", Steam.SteamId, FString(TEXT("76561198000000001")));
+		});
+
+		It("tells who is a Steam user", [this]() {
+			FGFUserData Plain;
+			TestFalse("no Steam fields", GameFuseUtilities::IsSteamUser(Plain));
+			TestFalse("no Steam fields (Blueprint node)", UGameFuseUser::IsSteamUser(Plain));
+
+			FGFUserData WithId;
+			WithId.SteamId = TEXT("76561198000000001");
+			TestTrue("Steam ID only", GameFuseUtilities::IsSteamUser(WithId));
+			TestTrue("Steam ID only (Blueprint node)", UGameFuseUser::IsSteamUser(WithId));
+
+			FGFUserData WithName;
+			WithName.SteamName = TEXT("Amy");
+			TestTrue("Steam name only", GameFuseUtilities::IsSteamUser(WithName));
+
+			FGFUserData AvatarOnly;
+			AvatarOnly.SteamAvatarUrl = TEXT("https://avatars.steamstatic.com/a.jpg");
+			TestFalse("a picture alone does not count", GameFuseUtilities::IsSteamUser(AvatarOnly));
+		});
+
+		It("keeps the Steam fields in the saved sign in", [this]() {
+			const FString Slot = TEXT("GameFuseSteamSpecSlot");
+			UGameFuseSaveData* Saved = Cast<UGameFuseSaveData>(UGameplayStatics::CreateSaveGameObject(UGameFuseSaveData::StaticClass()));
+			Saved->UserData.Id = 7;
+			Saved->UserData.Username = TEXT("dune");
+			Saved->UserData.AuthenticationToken = TEXT("abcd1234");
+			Saved->UserData.SteamId = TEXT("76561198000000001");
+			Saved->UserData.SteamName = TEXT("Dune Rider");
+			Saved->UserData.SteamAvatarUrl = TEXT("https://avatars.steamstatic.com/abc_full.jpg");
+			TestTrue("saved", UGameplayStatics::SaveGameToSlot(Saved, Slot, 0));
+
+			const UGameFuseSaveData* Loaded = Cast<UGameFuseSaveData>(UGameplayStatics::LoadGameFromSlot(Slot, 0));
+			TestNotNull("loaded", Loaded);
+			if (Loaded) {
+				TestEqual("id", Loaded->UserData.Id, 7);
+				TestEqual("token", Loaded->UserData.AuthenticationToken, FString(TEXT("abcd1234")));
+				TestEqual("Steam ID", Loaded->UserData.SteamId, FString(TEXT("76561198000000001")));
+				TestEqual("Steam name", Loaded->UserData.SteamName, FString(TEXT("Dune Rider")));
+				TestEqual("Steam avatar", Loaded->UserData.SteamAvatarUrl, FString(TEXT("https://avatars.steamstatic.com/abc_full.jpg")));
+				TestTrue("still a Steam user after the restart", GameFuseUtilities::IsSteamUser(Loaded->UserData));
+			}
+			UGameplayStatics::DeleteGameInSlot(Slot, 0);
+		});
+
+		It("keeps the Steam ticket out of the log", [this]() {
+			TestEqual("sign in with Steam body",
+					  GameFuseUtilities::RedactAuthToken(TEXT("{\"ticket\":\"14000000abcdef\",\"identity\":\"gamefuse\"}")),
+					  FString(TEXT("{\"ticket\":\"...\",\"identity\":\"gamefuse\"}")));
+
+			TestEqual("the server's words about a ticket are unchanged",
+					  GameFuseUtilities::RedactAuthToken(TEXT("{\"error\":\"ticket must be the Steam session ticket as a hex string\"}")),
+					  FString(TEXT("{\"error\":\"ticket must be the Steam session ticket as a hex string\"}")));
+		});
+	});
+
 	Describe("The reason for a failed request", [this]() {
 		It("is the server's plain words", [this]() {
 			TestEqual("plain text", GameFuseUtilities::ExtractErrorMessage(TEXT("Invalid email or password"), 401), FString(TEXT("Invalid email or password")));
@@ -146,6 +315,21 @@ void GameFuseUtilitiesSpec::Define()
 			TestEqual("list of errors", GameFuseUtilities::ExtractErrorMessage(TEXT("{\"errors\":[\"Name is taken\",\"Name is too short\"]}"), 422), FString(TEXT("Name is taken, Name is too short")));
 			TestEqual("a web page", GameFuseUtilities::ExtractErrorMessage(TEXT("<!DOCTYPE html><html><body>Not found</body></html>"), 404), FString(TEXT("The request failed (HTTP 404)")));
 			TestEqual("nothing", GameFuseUtilities::ExtractErrorMessage(TEXT(""), 500), FString(TEXT("The request failed (HTTP 500)")));
+		});
+
+		It("comes with the server's fixed name when the answer has one", [this]() {
+			const FString Body = TEXT("{\"error\":\"Steam refused the ticket\",\"code\":\"steam_ticket_refused\"}");
+			TestEqual("the words, not the JSON", GameFuseUtilities::ExtractErrorMessage(Body, 401), FString(TEXT("Steam refused the ticket")));
+			TestEqual("the name", GameFuseUtilities::ExtractErrorName(Body), FString(TEXT("steam_ticket_refused")));
+			TestEqual("linked already", GameFuseUtilities::ExtractErrorName(TEXT(" {\"error\":\"This Steam account is linked to another player\",\"code\":\"steam_already_linked\"} ")), FString(TEXT("steam_already_linked")));
+
+			TestEqual("no code field", GameFuseUtilities::ExtractErrorName(TEXT("{\"error\":\"Must pass a user_id or username!\"}")), FString());
+			TestEqual("a number is not a name", GameFuseUtilities::ExtractErrorName(TEXT("{\"error\":\"nope\",\"code\":42}")), FString());
+			TestEqual("null", GameFuseUtilities::ExtractErrorName(TEXT("{\"error\":\"nope\",\"code\":null}")), FString());
+			TestEqual("plain text (429)", GameFuseUtilities::ExtractErrorName(TEXT("Retry later")), FString());
+			TestEqual("a web page", GameFuseUtilities::ExtractErrorName(TEXT("<html>code</html>")), FString());
+			TestEqual("broken JSON", GameFuseUtilities::ExtractErrorName(TEXT("{\"code\":")), FString());
+			TestEqual("nothing", GameFuseUtilities::ExtractErrorName(TEXT("")), FString());
 		});
 	});
 

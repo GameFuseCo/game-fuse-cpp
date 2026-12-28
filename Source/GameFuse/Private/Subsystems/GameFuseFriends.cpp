@@ -203,6 +203,90 @@ FGuid UGameFuseFriends::FetchUserFriendsList(const int32 UserId, FGFFriendsCallb
 	return RequestId;
 }
 
+FGuid UGameFuseFriends::FetchSteamFriends(FGFSteamFriendsCallback TypedCallback, const bool bForce)
+{
+	return FetchSteamFriendsInternal(TypedCallback, FBP_GFApiCallback(), bForce);
+}
+
+FGuid UGameFuseFriends::FetchSteamFriendsInternal(const FGFSteamFriendsCallback& TypedCallback, const FBP_GFApiCallback& BlueprintCallback, const bool bForce)
+{
+	UGameFuseUser* GameFuseUser = GetGameInstance()->GetSubsystem<UGameFuseUser>();
+	if (!GameFuseUser || !GameFuseUser->IsSignedIn()) {
+		// Nothing is sent, but the caller is still told: a UI must not wait forever
+		const FString Reason = TEXT("User must be signed in to fetch Steam friends");
+		UE_LOG(LogGameFuse, Error, TEXT("%s"), *Reason);
+		RequestHandler->SetLastError(Reason);
+		TypedCallback.ExecuteIfBound(false, TArray<FGFUserData>(), false);
+		BlueprintCallback.ExecuteIfBound(FGFAPIResponse(false, Reason));
+		return FGuid();
+	}
+
+	const int32 UserId = GameFuseUser->GetCurrentUserData().Id;
+
+	// A fetch is under way: wait for its answer instead of sending a second one
+	if (SteamFriendsRequestInFlight.IsValid() && RequestHandler->IsRequestActive(SteamFriendsRequestInFlight)) {
+		if (TypedCallback.IsBound()) {
+			SteamFriendsCallbacks.FindOrAdd(SteamFriendsRequestInFlight).Add(TypedCallback);
+		}
+		if (BlueprintCallback.IsBound()) {
+			SteamFriendsBlueprintCallbacks.FindOrAdd(SteamFriendsRequestInFlight).Add(BlueprintCallback);
+		}
+		return SteamFriendsRequestInFlight;
+	}
+
+	// The kept answer is young enough
+	if (!bForce && bSteamFriendsCached && SteamFriendsCachedUserId == UserId
+		&& FPlatformTime::Seconds() - SteamFriendsCachedAt < SteamFriendsCacheSeconds) {
+		RequestHandler->ClearLastError();
+		// Copies: a callback may start a fetch that changes the kept values
+		const TArray<FGFUserData> Friends = SteamFriendsList;
+		const bool bPrivate = bSteamFriendsListPrivate;
+		const FGFAPIResponse Response = SteamFriendsCachedResponse;
+		TypedCallback.ExecuteIfBound(true, Friends, bPrivate);
+		BlueprintCallback.ExecuteIfBound(Response);
+		return FGuid();
+	}
+
+	const int32 Generation = SteamFriendsGeneration;
+	FGFApiCallback InternalCallback;
+	InternalCallback.AddLambda([this, Generation, UserId](const FGFAPIResponse& Response) {
+		HandleSteamFriendsResponse(Response, Generation, UserId);
+	});
+
+	const FGuid RequestId = RequestHandler->GetSteamFriends(GameFuseUser->GetCurrentUserData(), InternalCallback);
+	if (!RequestId.IsValid()) {
+		const FString Reason = TEXT("The Steam friends request could not be sent");
+		RequestHandler->SetLastError(Reason);
+		TypedCallback.ExecuteIfBound(false, TArray<FGFUserData>(), false);
+		BlueprintCallback.ExecuteIfBound(FGFAPIResponse(false, Reason));
+		return RequestId;
+	}
+
+	SteamFriendsRequestInFlight = RequestId;
+	if (TypedCallback.IsBound()) {
+		SteamFriendsCallbacks.FindOrAdd(RequestId).Add(TypedCallback);
+	}
+	if (BlueprintCallback.IsBound()) {
+		SteamFriendsBlueprintCallbacks.FindOrAdd(RequestId).Add(BlueprintCallback);
+	}
+	return RequestId;
+}
+
+void UGameFuseFriends::ClearSteamFriendsCache()
+{
+	bSteamFriendsCached = false;
+	SteamFriendsCachedAt = 0.0;
+	SteamFriendsCachedUserId = 0;
+	SteamFriendsCachedResponse = FGFAPIResponse();
+	SteamFriendsList.Empty();
+	bSteamFriendsListPrivate = false;
+	SteamFriendsUnavailableReason.Reset();
+	// The answer of a fetch under way is for the player before this: it is not kept,
+	// and the next call sends a new request
+	SteamFriendsRequestInFlight.Invalidate();
+	++SteamFriendsGeneration;
+}
+
 FGuid UGameFuseFriends::FetchOutgoingFriendRequests(FGFFriendRequestsCallback TypedCallback)
 {
 	UGameFuseUser* GameFuseUser = GetGameInstance()->GetSubsystem<UGameFuseUser>();
@@ -320,6 +404,57 @@ void UGameFuseFriends::HandleFriendsListResponse(FGFAPIResponse Response)
 
 	// Execute the blueprint callback after all processing is done
 	ExecuteBlueprintCallback(Response);
+}
+
+void UGameFuseFriends::HandleSteamFriendsResponse(FGFAPIResponse Response, const int32 Generation, const int32 UserId)
+{
+	// Everyone who waits for this fetch. Taken out first: a callback may start a new fetch.
+	TArray<FGFSteamFriendsCallback> TypedCallbacks;
+	SteamFriendsCallbacks.RemoveAndCopyValue(Response.RequestId, TypedCallbacks);
+	TArray<FBP_GFApiCallback> BlueprintWaiting;
+	SteamFriendsBlueprintCallbacks.RemoveAndCopyValue(Response.RequestId, BlueprintWaiting);
+	if (SteamFriendsRequestInFlight == Response.RequestId) {
+		SteamFriendsRequestInFlight.Invalidate();
+	}
+
+	bool bSuccess = Response.bSuccess;
+	TArray<FGFUserData> Friends;
+	bool bPrivate = false;
+
+	if (!bSuccess) {
+		UE_LOG(LogGameFuse, Error, TEXT("Failed to handle Steam friends response: %s"), *Response.ResponseStr);
+	} else if (Generation != SteamFriendsGeneration) {
+		// The player signed out or in while the fetch was under way: this is not their list
+		bSuccess = false;
+		Response.bSuccess = false;
+		RequestHandler->SetLastError(TEXT("The signed-in player changed while Steam friends were fetched"), Response.ResponseCode);
+		UE_LOG(LogGameFuse, Warning, TEXT("Steam friends answer dropped: the signed-in player changed"));
+	} else {
+		FString UnavailableReason;
+		if (GameFuseUtilities::ConvertJsonToSteamFriendsList(Friends, bPrivate, UnavailableReason, Response.ResponseStr)) {
+			SteamFriendsList = Friends;
+			bSteamFriendsListPrivate = bPrivate;
+			SteamFriendsUnavailableReason = UnavailableReason;
+			bSteamFriendsCached = true;
+			SteamFriendsCachedAt = FPlatformTime::Seconds();
+			SteamFriendsCachedUserId = UserId;
+			SteamFriendsCachedResponse = Response;
+		} else {
+			bSuccess = false;
+			Response.bSuccess = false;
+			Friends.Empty();
+			bPrivate = false;
+			RequestHandler->SetLastError(TEXT("The server's answer could not be read as a Steam friends list"), Response.ResponseCode);
+			UE_LOG(LogGameFuse, Error, TEXT("Failed to parse Steam friends list"));
+		}
+	}
+
+	for (const FGFSteamFriendsCallback& Callback : TypedCallbacks) {
+		Callback.ExecuteIfBound(bSuccess, Friends, bPrivate);
+	}
+	for (const FBP_GFApiCallback& Callback : BlueprintWaiting) {
+		Callback.ExecuteIfBound(Response);
+	}
 }
 
 void UGameFuseFriends::HandleOutgoingRequestsResponse(FGFAPIResponse Response)
@@ -519,6 +654,12 @@ void UGameFuseFriends::BP_FetchMyFriendsList(const FBP_GFApiCallback& Callback)
 	FGFFriendsCallback TypedCallback;
 	FGuid RequestId = FetchMyFriendsList(TypedCallback);
 	StoreBlueprintCallback(RequestId, Callback);
+}
+
+void UGameFuseFriends::BP_FetchSteamFriends(const FBP_GFApiCallback& Callback, const bool bForce)
+{
+	// The callback also runs when nothing is sent (nobody signed in, or the kept answer is used)
+	FetchSteamFriendsInternal(FGFSteamFriendsCallback(), Callback, bForce);
 }
 
 void UGameFuseFriends::BP_FetchUserFriendsList(const int32 UserId, const FBP_GFApiCallback& Callback)

@@ -90,8 +90,19 @@ public:
 		return LastErrorCode;
 	}
 
+	/**
+	 * The server's fixed name for the last failure: the "code" of a JSON error answer
+	 * {"error": "...", "code": "steam_ticket_refused"}. The words of GetLastError() may change,
+	 * this name does not, so compare against it in code. Empty when the last request worked or
+	 * the answer had no "code".
+	 */
+	const FString& GetLastErrorName() const
+	{
+		return LastErrorName;
+	}
+
 	/** Records a failure found after the server answered (or before anything was sent). */
-	void SetLastError(const FString& Message, int32 Code = 0);
+	void SetLastError(const FString& Message, int32 Code = 0, const FString& Name = FString());
 
 	void ClearLastError();
 
@@ -115,6 +126,7 @@ private:
 
 	FString LastError;
 	int32 LastErrorCode = 0;
+	FString LastErrorName;
 
 	// Base URL for the API
 	inline static FString BaseUrl = "https://gamefuse.co/api/v3";

@@ -11,6 +11,7 @@
 #include "Misc/AutomationTest.h"
 #include "Subsystems/GameFuseManager.h"
 #include "Subsystems/GameFuseUser.h"
+#include "Library/GameFuseUtilities.h"
 #include "Commands/TestSuiteCommands.h"
 
 BEGIN_DEFINE_SPEC(GameFuseUserSpec, "GameFuseTests.GameFuseUser",
@@ -102,6 +103,80 @@ void GameFuseUserSpec::Define()
 				ADD_LATENT_AUTOMATION_COMMAND(FWaitForFGFResponse(GameFuseUser->GetRequestHandler(),
 																  GameFuseUser->SignIn(UserData->Username + "@gamefuse.com", "password", SignInCallback)));
 
+				return true;
+			}));
+		});
+
+		// A real sign in needs a ticket from a running Steam client, so this checks the refusal:
+		// the test game has no Steam App ID and Steam Web API key.
+		It("does not sign in with Steam when the game has no Steam settings", [this] {
+			ADD_LATENT_AUTOMATION_COMMAND(FFunctionLatentCommand([this]() -> bool {
+				FGFUserDataCallback SteamCallback;
+				SteamCallback.BindLambda([this](bool bSuccess, const FGFUserData& Result) {
+					AddInfo("SignInWithSteam :: Verify Refusal");
+					TestFalse("Sign in with Steam fails", bSuccess);
+					TestEqual("No user data is given", Result.Id, 0);
+					TestFalse("User is not signed in", GameFuseUser->IsSignedIn());
+					TestEqual("The server answers 422", GameFuseUser->GetLastErrorCode(), 422);
+					TestTrue("The reason names Steam", GameFuseUser->GetLastError().Contains(TEXT("Steam")));
+					TestFalse("The reason is words, not JSON", GameFuseUser->GetLastError().StartsWith(TEXT("{")));
+					TestEqual("The server's name for the failure", GameFuseUser->GetLastErrorName(), FString(TEXT("steam_not_set_up")));
+				});
+
+				const uint8 TicketBytes[] = {0x14, 0x00, 0x00, 0x00, 0xAB, 0xCD, 0xEF, 0x09};
+				ADD_LATENT_AUTOMATION_COMMAND(FWaitForFGFResponse(GameFuseUser->GetRequestHandler(),
+																  GameFuseUser->SignInWithSteam(GameFuseUtilities::SteamTicketToHex(TicketBytes, 8), SteamCallback)));
+
+				return true;
+			}));
+		});
+
+		It("tells a link Steam caller at once when nobody is signed in", [this] {
+			ADD_LATENT_AUTOMATION_COMMAND(FFunctionLatentCommand([this]() -> bool {
+				bool bCalled = false;
+				FGFUserDataCallback LinkCallback;
+				LinkCallback.BindLambda([this, &bCalled](bool bSuccess, const FGFUserData& Result) {
+					bCalled = true;
+					TestFalse("Link fails", bSuccess);
+					TestEqual("No user data is given", Result.Id, 0);
+					TestFalse("There is a reason", GameFuseUser->GetLastError().IsEmpty());
+					TestEqual("No server name", GameFuseUser->GetLastErrorName(), FString());
+				});
+
+				const FGuid RequestId = GameFuseUser->LinkSteam(TEXT("14000000abcdef09"), LinkCallback);
+				TestFalse("Nothing was sent", RequestId.IsValid());
+				TestTrue("The callback ran before the call returned", bCalled);
+				return true;
+			}));
+		});
+
+		// A real link needs a ticket from a running Steam client, so this checks the refusal:
+		// the test game has no Steam App ID and Steam Web API key.
+		It("does not link a Steam account when the game has no Steam settings", [this] {
+			ADD_LATENT_AUTOMATION_COMMAND(FFunctionLatentCommand([this]() -> bool {
+				FGFUserDataCallback SignInCallback;
+				SignInCallback.BindLambda([this](bool bSuccess, const FGFUserData&) {
+					AddErrorIfFalse(bSuccess, TEXT("Sign in request failed"));
+				});
+				ADD_LATENT_AUTOMATION_COMMAND(FWaitForFGFResponse(GameFuseUser->GetRequestHandler(),
+																  GameFuseUser->SignIn(UserData->Username + "@gamefuse.com", "password", SignInCallback)));
+
+				ADD_LATENT_AUTOMATION_COMMAND(FFunctionLatentCommand([this]() -> bool {
+					FGFUserDataCallback LinkCallback;
+					LinkCallback.BindLambda([this](bool bSuccess, const FGFUserData& Result) {
+						AddInfo("LinkSteam :: Verify Refusal");
+						TestFalse("Link fails", bSuccess);
+						TestEqual("No user data is given", Result.Id, 0);
+						TestTrue("The player stays signed in", GameFuseUser->IsSignedIn());
+						TestEqual("The server answers 422", GameFuseUser->GetLastErrorCode(), 422);
+						TestEqual("The server's name for the failure", GameFuseUser->GetLastErrorName(), FString(TEXT("steam_not_set_up")));
+						TestFalse("The player is no Steam user", UGameFuseUser::IsSteamUser(GameFuseUser->GetCurrentUserData()));
+					});
+
+					ADD_LATENT_AUTOMATION_COMMAND(FWaitForFGFResponse(GameFuseUser->GetRequestHandler(),
+																	  GameFuseUser->LinkSteam(TEXT("14000000abcdef09"), LinkCallback)));
+					return true;
+				}));
 				return true;
 			}));
 		});

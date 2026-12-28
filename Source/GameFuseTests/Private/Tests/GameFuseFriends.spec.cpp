@@ -103,6 +103,97 @@ void GameFuseFriendsSpec::Define()
 		});
 
 
+		It("fetches an empty Steam friends list for a player who did not sign in with Steam", [this]() {
+			ADD_LATENT_AUTOMATION_COMMAND(FFunctionLatentCommand([this]() -> bool {
+				FGFSteamFriendsCallback SteamFriendsCallback;
+				SteamFriendsCallback.BindLambda([this](bool bSuccess, const TArray<FGFUserData>& SteamFriends, bool bPrivate) {
+					AddInfo("FetchSteamFriends :: Verify Empty List");
+					TestTrue("The request worked", bSuccess);
+					TestEqual("No error code", GameFuseFriends->GetLastErrorCode(), 0);
+					TestEqual("No error name", GameFuseFriends->GetLastErrorName(), FString());
+					TestEqual("Should have no Steam friends", SteamFriends.Num(), 0);
+					TestFalse("The list is not private", bPrivate);
+					TestEqual("Cached Steam friends list is empty", GameFuseFriends->GetSteamFriendsList().Num(), 0);
+					TestFalse("Cached private flag is false", GameFuseFriends->IsSteamFriendsListPrivate());
+					// The test game has no Steam settings and the player has no Steam account:
+					// the server names one of the two
+					const FString Reason = GameFuseFriends->GetSteamFriendsUnavailableReason();
+					TestTrue("The answer says why there are no Steam friends", Reason == TEXT("not_steam_player") || Reason == TEXT("steam_not_set_up"));
+				});
+
+				ADD_LATENT_AUTOMATION_COMMAND(FWaitForFGFResponse(GameFuseFriends->GetRequestHandler(),
+																  GameFuseFriends->FetchSteamFriends(SteamFriendsCallback, true)));
+				return true;
+			}));
+		});
+
+		It("sends one Steam friends request for two calls and keeps the answer for the next call", [this]() {
+			ADD_LATENT_AUTOMATION_COMMAND(FFunctionLatentCommand([this]() -> bool {
+				const TSharedRef<int32> Answers = MakeShared<int32>(0);
+				FGFSteamFriendsCallback CountCallback;
+				CountCallback.BindLambda([this, Answers](bool bSuccess, const TArray<FGFUserData>&, bool) {
+					TestTrue("The request worked", bSuccess);
+					++*Answers;
+				});
+
+				// Signing in dropped any kept answer, so the first call sends a request
+				const FGuid First = GameFuseFriends->FetchSteamFriends(CountCallback);
+				TestTrue("The first call sends a request", First.IsValid());
+				TestEqual("One request under way", GameFuseFriends->GetRequestHandler()->GetNumActiveRequests(), 1);
+
+				// A second call while the first is under way joins it, forced or not
+				const FGuid Second = GameFuseFriends->FetchSteamFriends(CountCallback, true);
+				TestEqual("The second call gives the ID of the fetch under way", Second, First);
+				TestEqual("Still one request under way", GameFuseFriends->GetRequestHandler()->GetNumActiveRequests(), 1);
+				TestEqual("No callback has run yet", *Answers, 0);
+
+				ADD_LATENT_AUTOMATION_COMMAND(FWaitForFGFResponse(GameFuseFriends->GetRequestHandler(), First));
+
+				ADD_LATENT_AUTOMATION_COMMAND(FFunctionLatentCommand([this, Answers, CountCallback]() -> bool {
+					TestEqual("Both callbacks ran on the one answer", *Answers, 2);
+
+					// Within 60 seconds: answered at once from the kept answer, nothing is sent
+					const FGuid Kept = GameFuseFriends->FetchSteamFriends(CountCallback);
+					TestFalse("No request for the kept answer", Kept.IsValid());
+					TestEqual("Nothing under way", GameFuseFriends->GetRequestHandler()->GetNumActiveRequests(), 0);
+					TestEqual("The callback ran at once", *Answers, 3);
+
+					// bForce asks the server again
+					const FGuid Forced = GameFuseFriends->FetchSteamFriends(CountCallback, true);
+					TestTrue("A forced call sends a request", Forced.IsValid());
+					ADD_LATENT_AUTOMATION_COMMAND(FWaitForFGFResponse(GameFuseFriends->GetRequestHandler(), Forced));
+					ADD_LATENT_AUTOMATION_COMMAND(FFunctionLatentCommand([this, Answers]() -> bool {
+						TestEqual("The forced call was answered", *Answers, 4);
+						return true;
+					}));
+					return true;
+				}));
+				return true;
+			}));
+		});
+
+		It("tells a Steam friends caller at once when nobody is signed in", [this]() {
+			ADD_LATENT_AUTOMATION_COMMAND(FFunctionLatentCommand([this]() -> bool {
+				GameFuseUser->LogOut();
+
+				bool bCalled = false;
+				FGFSteamFriendsCallback SteamFriendsCallback;
+				SteamFriendsCallback.BindLambda([this, &bCalled](bool bSuccess, const TArray<FGFUserData>& SteamFriends, bool bPrivate) {
+					bCalled = true;
+					TestFalse("The fetch failed", bSuccess);
+					TestEqual("No Steam friends", SteamFriends.Num(), 0);
+					TestFalse("Not private", bPrivate);
+					TestFalse("There is a reason", GameFuseFriends->GetLastError().IsEmpty());
+				});
+
+				const FGuid RequestId = GameFuseFriends->FetchSteamFriends(SteamFriendsCallback);
+				TestFalse("Nothing was sent", RequestId.IsValid());
+				TestTrue("The callback ran before the call returned", bCalled);
+				TestEqual("Signing out emptied the kept list", GameFuseFriends->GetSteamFriendsList().Num(), 0);
+				return true;
+			}));
+		});
+
 		It("sends and accepts a friend request", [this]() {
 			ADD_LATENT_AUTOMATION_COMMAND(FFunctionLatentCommand([this]() -> bool {
 				FGFFriendRequestCallback SendCallback;

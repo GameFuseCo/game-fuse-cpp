@@ -39,6 +39,36 @@ FGuid UUserAPIHandler::SignIn(const FString& Email, const FString& Password, con
 	return SendRequest(ApiEndpoint, "POST", Callback, Body);
 }
 
+FGuid UUserAPIHandler::SignInWithSteam(const FString& Ticket, const FString& Identity, const int InGameId, const FString& InToken, const FGFApiCallback& Callback)
+{
+	const FString ApiEndpoint = FString::Printf(TEXT("/users/steam?game_id=%d&game_token=%s"), InGameId, *InToken);
+
+	const TSharedPtr<FJsonObject> Body = MakeShared<FJsonObject>();
+	Body->SetStringField(TEXT("ticket"), Ticket);
+	if (!Identity.IsEmpty()) {
+		Body->SetStringField(TEXT("identity"), Identity);
+	}
+
+	return SendRequest(ApiEndpoint, "POST", Callback, Body);
+}
+
+FGuid UUserAPIHandler::LinkSteam(const FString& Ticket, const FString& Identity, const FGFUserData& UserData, const FGFApiCallback& Callback)
+{
+	if (!VerifyUserData(UserData)) {
+		return FGuid();
+	}
+
+	SetAuthHeader(UserData.AuthenticationToken);
+
+	const TSharedPtr<FJsonObject> Body = MakeShared<FJsonObject>();
+	Body->SetStringField(TEXT("ticket"), Ticket);
+	if (!Identity.IsEmpty()) {
+		Body->SetStringField(TEXT("identity"), Identity);
+	}
+
+	return SendRequest(TEXT("/users/steam/link"), "POST", Callback, Body);
+}
+
 FGuid UUserAPIHandler::FetchUser(int32 UserId, const FGFApiCallback& InternalCallback)
 {
 	const FString ApiEndpoint = FString::Printf(TEXT("/users/%d"), UserId);

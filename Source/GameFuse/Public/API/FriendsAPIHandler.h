@@ -45,6 +45,9 @@ public:
 	// Get another user's friends list
 	FGuid GetUserFriendsList(int32 UserId, const FGFUserData& UserData, const FGFApiCallback& Callback);
 
+	// Get the player's Steam friends who also play this game
+	FGuid GetSteamFriends(const FGFUserData& UserData, const FGFApiCallback& Callback);
+
 	// Get outgoing friend requests
 	FGuid GetOutgoingFriendRequests(const FGFUserData& UserData, const FGFApiCallback& Callback);
 

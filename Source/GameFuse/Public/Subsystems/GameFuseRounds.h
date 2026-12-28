@@ -179,6 +179,17 @@ public:
 	}
 
 	/**
+	 * The server's fixed name for the last failed request, for example "steam_ticket_refused": the
+	 * "code" of a JSON error answer. Compare against this in code; the words of GetLastError() are
+	 * for showing. Empty when the last request worked or the server's answer had no "code".
+	 */
+	UFUNCTION(BlueprintPure, Category = "GameFuse|Rounds")
+	FString GetLastErrorName() const
+	{
+		return RequestHandler ? RequestHandler->GetLastErrorName() : FString();
+	}
+
+	/**
 	 * Gets the request handler for direct API access
 	 * @return Pointer to the rounds API handler
 	 */

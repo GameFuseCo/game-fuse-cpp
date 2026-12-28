@@ -214,6 +214,12 @@ bool GameFuseUtilities::ConvertJsonToUserData(FGFUserData& InUserData, const TSh
 	JsonObject->TryGetNumberField(TEXT("credits"), InUserData.Credits);
 	JsonObject->TryGetStringField(TEXT("last_login"), InUserData.LastLogin);
 
+	// Only there for a player with a Steam account. steam_id comes for the signed-in player's own
+	// object and for Steam friends only; other players have the name and the picture.
+	JsonObject->TryGetStringField(TEXT("steam_id"), InUserData.SteamId);
+	JsonObject->TryGetStringField(TEXT("steam_name"), InUserData.SteamName);
+	JsonObject->TryGetStringField(TEXT("steam_avatar_url"), InUserData.SteamAvatarUrl);
+
 	return true;
 }
 
@@ -465,6 +471,42 @@ bool GameFuseUtilities::ConvertJsonToFriendsList(TArray<FGFUserData>& OutFriends
 			}
 		}
 	}
+
+	return true;
+}
+
+bool GameFuseUtilities::ConvertJsonToSteamFriendsList(TArray<FGFUserData>& OutFriends, bool& bOutPrivate, FString& OutUnavailableReason, const FString& JsonString)
+{
+	TSharedPtr<FJsonObject> JsonObject;
+	const TSharedRef<TJsonReader<>> Reader = TJsonReaderFactory<>::Create(JsonString);
+
+	if (!FJsonSerializer::Deserialize(Reader, JsonObject) || !JsonObject.IsValid()) {
+		UE_LOG(LogGameFuse, Error, TEXT("Failed to deserialize JSON string to JSON object"));
+		return false;
+	}
+
+	const TArray<TSharedPtr<FJsonValue>>* JsonArray;
+	if (!JsonObject->TryGetArrayField(TEXT("steam_friends"), JsonArray)) {
+		UE_LOG(LogGameFuse, Error, TEXT("Failed to get steam_friends array from JSON"));
+		return false;
+	}
+
+	OutFriends.Empty();
+	for (const TSharedPtr<FJsonValue>& JsonValue : *JsonArray) {
+		if (const TSharedPtr<FJsonObject> FriendObject = JsonValue->AsObject()) {
+			FGFUserData Friend;
+			if (ConvertJsonToUserData(Friend, FriendObject)) {
+				OutFriends.Add(Friend);
+			}
+		}
+	}
+
+	bOutPrivate = false;
+	JsonObject->TryGetBoolField(TEXT("steam_friends_private"), bOutPrivate);
+
+	// null (or not there) when the list could be read from Steam
+	OutUnavailableReason.Reset();
+	JsonObject->TryGetStringField(TEXT("steam_friends_unavailable"), OutUnavailableReason);
 
 	return true;
 }
@@ -1183,7 +1225,8 @@ FString GameFuseUtilities::RedactAuthToken(const FString& Text)
 	// parameter, a JSON field, also inside JSON kept as text) and shows only the first 4
 	// characters of the value.
 	// The same is done for the game's API token (first 4 characters shown) and for a player's
-	// password and email (nothing shown). A longer name is listed before a shorter one it starts with.
+	// password, email and Steam session ticket (nothing shown). A longer name is listed before a
+	// shorter one it starts with.
 	struct FSecretKey
 	{
 		const TCHAR* Name;
@@ -1196,6 +1239,7 @@ FString GameFuseUtilities::RedactAuthToken(const FString& Text)
 		{TEXT("password_confirmation"), 0},
 		{TEXT("password"), 0},
 		{TEXT("email"), 0},
+		{TEXT("ticket"), 0},
 	};
 
 	FString Out;
@@ -1253,6 +1297,53 @@ FString GameFuseUtilities::RedactAuthToken(const FString& Text)
 	}
 	Out.Append(Text.Mid(Pos));
 	return Out;
+}
+
+FString GameFuseUtilities::SteamTicketToHex(const uint8* Ticket, const int32 Length)
+{
+	if (Ticket == nullptr || Length <= 0) {
+		return FString();
+	}
+
+	static const TCHAR Digits[] = TEXT("0123456789abcdef");
+	FString Hex;
+	Hex.Reserve(Length * 2);
+	for (int32 Index = 0; Index < Length; ++Index) {
+		Hex.AppendChar(Digits[Ticket[Index] >> 4]);
+		Hex.AppendChar(Digits[Ticket[Index] & 0x0F]);
+	}
+	return Hex;
+}
+
+FString GameFuseUtilities::SteamTicketToHex(const TArray<uint8>& Ticket)
+{
+	return SteamTicketToHex(Ticket.GetData(), Ticket.Num());
+}
+
+FString GameFuseUtilities::ExtractErrorName(const FString& ResponseBody)
+{
+	const FString Body = ResponseBody.TrimStartAndEnd();
+	if (!Body.StartsWith(TEXT("{"))) {
+		return FString();
+	}
+
+	TSharedPtr<FJsonObject> JsonObject;
+	const TSharedRef<TJsonReader<>> Reader = TJsonReaderFactory<>::Create(Body);
+	if (!FJsonSerializer::Deserialize(Reader, JsonObject) || !JsonObject.IsValid()) {
+		return FString();
+	}
+
+	// Only a text counts: a number under "code" is not one of the server's names
+	const TSharedPtr<FJsonValue> Field = JsonObject->TryGetField(TEXT("code"));
+	if (!Field.IsValid() || Field->Type != EJson::String) {
+		return FString();
+	}
+	return Field->AsString();
+}
+
+bool GameFuseUtilities::IsSteamUser(const FGFUserData& UserData)
+{
+	return !UserData.SteamId.IsEmpty() || !UserData.SteamName.IsEmpty();
 }
 
 FString GameFuseUtilities::ExtractErrorMessage(const FString& ResponseBody, const int32 ResponseCode)

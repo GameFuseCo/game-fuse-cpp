@@ -99,6 +99,17 @@ public:
 		return RequestHandler ? RequestHandler->GetLastErrorCode() : 0;
 	}
 
+	/**
+	 * The server's fixed name for the last failed request, for example "steam_ticket_refused": the
+	 * "code" of a JSON error answer. Compare against this in code; the words of GetLastError() are
+	 * for showing. Empty when the last request worked or the server's answer had no "code".
+	 */
+	UFUNCTION(BlueprintPure, Category = "GameFuse | Manager")
+	FString GetLastErrorName() const
+	{
+		return RequestHandler ? RequestHandler->GetLastErrorName() : FString();
+	}
+
 	/** Returns a TMap of all leaderboards that have been fetched from GameFuse */
 	UFUNCTION(BlueprintPure, Category = "GameFuse")
 	const TMap<FString, FGFLeaderboard>& GetLeaderboards();
