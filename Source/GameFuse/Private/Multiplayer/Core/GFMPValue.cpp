@@ -202,6 +202,19 @@ const Value* Value::Find(const std::string& Key) const
 	return nullptr;
 }
 
+Value* Value::FindMutable(const std::string& Key)
+{
+	if (ValueKind != EKind::Object) {
+		return nullptr;
+	}
+	for (size_t Index = 0; Index < ObjectKeys.size(); ++Index) {
+		if (ObjectKeys[Index] == Key) {
+			return &Children[Index];
+		}
+	}
+	return nullptr;
+}
+
 const Value& Value::Get(const std::string& Key) const
 {
 	const Value* Found = Find(Key);

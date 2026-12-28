@@ -84,7 +84,8 @@ int main(int ArgCount, char** Args)
 			}
 			if (Group == "integration" && !bStackStarted && !bStackFailed) {
 				const char* Dir = std::getenv("GAMEFUSE_MULTIPLAYER_DIR");
-				const std::string MultiplayerDir = Dir ? Dir : std::string(GFMP_REPO_ROOT) + "/../game-fuse-rails/multiplayer";
+				const char* Root = std::getenv("GFMP_REPO_ROOT"); // run_tests.sh sets it
+				const std::string MultiplayerDir = Dir ? Dir : std::string(Root ? Root : GFMP_REPO_ROOT) + "/../game-fuse-rails/multiplayer";
 				std::string Error;
 				bStackStarted = Stack().Start(MultiplayerDir, EnvInt("GFMP_RAILS_PORT", 3193), EnvInt("GFMP_HOST_PORT", 2693), Error);
 				if (!bStackStarted) {

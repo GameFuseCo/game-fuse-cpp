@@ -60,6 +60,9 @@ public:
 	 */
 	void SignInAsGuest(FDone Done);
 
+	/** Forgets the saved guest and makes a new one (for when the server no longer knows the saved one). */
+	void RenewGuest(FDone Done);
+
 	/** Plays as a signed-in player: the authentication token GameFuse gave them. */
 	void UseToken(const std::string& AuthenticationToken);
 
@@ -67,6 +70,7 @@ public:
 	bool IsGuest() const { return bIsGuest; }
 	bool IsSignedIn() const { return !AuthToken.empty(); }
 	const FClientConfig& Config() const { return ClientConfig; }
+	const FPlatform& Platform() const { return Context->Platform; }
 	void SetAutoReconnect(bool bInAutoReconnect);
 
 	/**

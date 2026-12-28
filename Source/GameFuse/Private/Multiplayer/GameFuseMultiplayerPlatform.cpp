@@ -21,6 +21,7 @@
 #include "WebSocketsModule.h"
 
 #include "Library/GameFuseLog.h"
+#include "Multiplayer/GameFuseP2PWebRTC.h"
 
 #include <cmath>
 #include <memory>
@@ -68,9 +69,21 @@ public:
 
 	virtual std::shared_ptr<GameFuseMP::IHttpCall> Post(const std::string& Url, const GameFuseMP::FHeaders& Headers, const std::string& Body, GameFuseMP::FHttpDone Done) override
 	{
+		return Send(TEXT("POST"), Url, Headers, Body, MoveTemp(Done));
+	}
+
+	virtual std::shared_ptr<GameFuseMP::IHttpCall> Get(const std::string& Url, const GameFuseMP::FHeaders& Headers, GameFuseMP::FHttpDone Done) override
+	{
+		return Send(TEXT("GET"), Url, Headers, std::string(), MoveTemp(Done));
+	}
+
+private:
+
+	std::shared_ptr<GameFuseMP::IHttpCall> Send(const TCHAR* Verb, const std::string& Url, const GameFuseMP::FHeaders& Headers, const std::string& Body, GameFuseMP::FHttpDone Done)
+	{
 		TSharedRef<IHttpRequest, ESPMode::ThreadSafe> Request = FHttpModule::Get().CreateRequest();
 		Request->SetURL(ToFString(Url));
-		Request->SetVerb(TEXT("POST"));
+		Request->SetVerb(Verb);
 		for (const auto& Header : Headers) {
 			Request->SetHeader(ToFString(Header.first), ToFString(Header.second));
 		}
@@ -348,6 +361,7 @@ GameFuseMP::FPlatform MakeUnrealPlatform()
 	Platform.Storage = Storage;
 	// Kept on disk too, so a game that restarts quickly can Resume into the seat it held.
 	Platform.SessionStorage = Storage;
+	Platform.Peers = MakeP2PPeerFactory();
 	Platform.Log = [](const std::string& Line) {
 		UE_LOG(LogGameFuse, Log, TEXT("%s"), *ToFString(Line));
 	};

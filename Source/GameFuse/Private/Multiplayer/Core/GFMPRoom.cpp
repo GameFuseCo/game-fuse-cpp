@@ -141,6 +141,7 @@ FPlayer ReadPlayer(const Value& Data)
 	Player.Seat = static_cast<int>(Data.Get("seat").AsInt());
 	const Value* Connected = Data.Find("connected");
 	Player.bConnected = Connected ? Connected->AsBool() : true;
+	Player.Options = Data.Get("options");
 	return Player;
 }
 
@@ -335,9 +336,9 @@ bool FRoom::Send(const std::string& Type, const Value& Data, std::string* Error)
 	Payload.Push(Type);
 	Payload.Push(Data);
 	const std::vector<uint8_t> Bytes = Frames::RoomData("m", &Payload);
-	if (Bytes.size() > Reconnect::MessageMaxBytes) {
+	if (Bytes.size() > MessageMaxBytes) {
 		if (Error) {
-			*Error = "Send: the \"" + Type + "\" message is " + std::to_string(Bytes.size()) + " bytes; the limit is " + std::to_string(Reconnect::MessageMaxBytes) + ", and the host drops bigger ones.";
+			*Error = "Send: the \"" + Type + "\" message is " + std::to_string(Bytes.size()) + " bytes; the limit is " + std::to_string(MessageMaxBytes) + ", and the host drops bigger ones.";
 		}
 		return false;
 	}

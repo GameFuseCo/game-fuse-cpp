@@ -152,6 +152,13 @@ void FClient::SignInAsGuest(FDone Done)
 	});
 }
 
+void FClient::RenewGuest(FDone Done)
+{
+	Context->Platform.Storage->Remove(GuestKey());
+	AuthToken.clear();
+	SignInAsGuest(std::move(Done));
+}
+
 void FClient::UseToken(const std::string& AuthenticationToken)
 {
 	bIsGuest = false;
