@@ -25,19 +25,16 @@ struct FError;
 }
 
 /**
- * GameFuse P2P Multiplayer: GameFuse matches the players and makes the game round; the
- * players then send game data to each other. One player's game is the host and the others
- * talk only to it, so there is no multiplayer server to pay for.
+ * GameFuse P2P Multiplayer: GameFuse matches the players and makes the game round. One player's
+ * game is the host and holds the shared state; the others talk only to it. Every message passes
+ * through a GameFuse multiplayer server that only forwards it, so there is nothing to upload and
+ * it works on every network.
  *
  *   1. Set up the game as usual (UGameFuseManager::SetUpGame) - this subsystem uses its game id and token.
- *      On the GameFuse dashboard, on the game's Multiplayer tab, choose the P2P setup (or relay).
+ *      On the GameFuse dashboard, on the game's Multiplayer tab, choose the P2P Multiplayer setup.
  *   2. Sign in: SignInAsGuest, or UseGameFuseUserToken after signing in with UGameFuseUser, or UseToken.
  *   3. JoinQueue / CreateRoom / JoinRoom -> a UGameFuseP2PSession.
  *   4. Bind the session's events, Send messages, and on the host SetState / UpdateState. Leave when done.
- *
- * The game's setup on the dashboard says how players connect, and the game code is the same for both:
- * "P2P" connects them directly (WebRTC data channels), "relay" passes every message through the
- * GameFuse multiplayer server, for players whose networks block direct connections.
  *
  * Access it with GetGameInstance()->GetSubsystem<UGameFuseP2PMultiplayer>(). Call it on the game thread;
  * every callback and event fires on the game thread.
@@ -68,27 +65,6 @@ public:
 	/** Sent as the client version when the join options do not have one; Join Queue only matches players with the same version. */
 	UFUNCTION(BlueprintCallable, Category = "GameFuse|P2P Multiplayer")
 	void SetClientVersion(const FString& InClientVersion);
-
-	/**
-	 * How long a Join Queue session waits alone before it leaves and closes with "no_match". Default 180 seconds.
-	 * (P2P setup. With the relay setup the multiplayer server does this, after 180 seconds.)
-	 */
-	UFUNCTION(BlueprintCallable, Category = "GameFuse|P2P Multiplayer")
-	void SetNoMatchSeconds(float Seconds);
-
-	UFUNCTION(BlueprintPure, Category = "GameFuse|P2P Multiplayer")
-	float GetNoMatchSeconds() const;
-
-	/** Your own STUN / TURN servers for direct connections, instead of the ones GameFuse gives. An empty list goes back to GameFuse's. */
-	UFUNCTION(BlueprintCallable, Category = "GameFuse|P2P Multiplayer")
-	void SetIceServers(const TArray<FGFP2PIceServer>& Servers);
-
-	/** Whether this platform can connect players directly. Where it cannot, use the relay setup (Join then fails with Error.Code "no_direct" on the P2P setup). */
-	UFUNCTION(BlueprintPure, Category = "GameFuse|P2P Multiplayer")
-	static bool IsDirectSupported();
-
-	/** C++, for tests: how often a direct session calls GameFuse while its players are still connecting, in seconds (0 = what GameFuse says: 1 and 2). Once everyone is connected and the room is locked it does not call at all. */
-	void SetSyncSeconds(float Fast, float Open);
 
 #pragma endregion
 
@@ -135,8 +111,9 @@ public:
 	/**
 	 * Joins the oldest open room of this queue (same client version and size), or opens one and waits
 	 * in it as the host. The session comes back at once, also when nobody else is there yet: On Players
-	 * tells when someone joins. Fails with Error.Code "not_enabled", "wrong_setup", "country_not_allowed",
-	 * "no_direct", "cancelled" (Leave Queue) or "busy".
+	 * tells when someone joins. A session nobody else joins closes with "no_match" after 180 seconds.
+	 * Fails with Error.Code "not_enabled", "wrong_setup", "country_not_allowed", "cancelled" (Leave Queue)
+	 * or "busy".
 	 */
 	void JoinQueue(const FString& Queue, const FGFP2PJoinOptions& Options, FGFP2PJoinCallback Callback);
 
@@ -174,22 +151,17 @@ private:
 	int32 GameIdOverride = 0;
 	FString GameTokenOverride;
 	FString ClientVersion;
-	float NoMatchSeconds = 180.0f;
-	TArray<FGFP2PIceServer> IceServers;
-	float SyncFast = 0.0f;
-	float SyncOpen = 0.0f;
 
 	std::shared_ptr<GameFuseMP::FP2PClient> Client;
 	int32 ClientGameId = 0;
 	FString ClientGameToken;
 	FString ClientApiUrl;
-	bool bClientStale = false;
 
 	/** Open sessions, kept alive here until they close (so a session nobody stored does not vanish mid-game). */
 	UPROPERTY()
 	TArray<TObjectPtr<UGameFuseP2PSession>> OpenSessions;
 
-	/** The core client for the current game; made (or remade, if the game, address or a setting changed) on demand. */
+	/** The core client for the current game; made (or remade, if the game or the address changed) on demand. */
 	GameFuseMP::FP2PClient* GetClient();
 	void HandleJoined(const std::shared_ptr<GameFuseMP::FP2PSession>& Session, const GameFuseMP::FError& Error, FGFP2PJoinCallback Callback);
 	void HandleSessionClosed(UGameFuseP2PSession* Session);

@@ -648,7 +648,7 @@ bool FTestStack::Start(const std::string& MultiplayerDir, int RailsPort, int Hos
 		dup2(Out[1], 1);
 		close(In[1]);
 		close(Out[0]);
-		execlp("node", "node", Script.c_str(), "--rails-port", Rails.c_str(), "--host-port", Host.c_str(), "--exit-with-stdin", "--p2p-fast", static_cast<char*>(nullptr));
+		execlp("node", "node", Script.c_str(), "--rails-port", Rails.c_str(), "--host-port", Host.c_str(), "--exit-with-stdin", static_cast<char*>(nullptr));
 		_exit(127);
 	}
 	close(In[0]);
@@ -683,10 +683,10 @@ bool FTestStack::Start(const std::string& MultiplayerDir, int RailsPort, int Hos
 			HostUrl = Ready.Get("hostUrl").AsString();
 			GameId = Ready.Get("gameId").AsInt();
 			GameToken = Ready.Get("gameToken").AsString();
-			P2PGameId = Ready.Get("p2pGameId").AsInt();
-			P2PGameToken = Ready.Get("p2pGameToken").AsString();
-			RelayGameId = Ready.Get("relayGameId").AsInt();
-			RelayGameToken = Ready.Get("relayGameToken").AsString();
+			// The game set up for P2P Multiplayer. (The stack has called it "relayGame"; "p2pGame" is taken when it names no other.)
+			const char* P2PName = Ready.Get("relayGameId").AsInt() != 0 ? "relayGame" : "p2pGame";
+			P2PGameId = Ready.Get(std::string(P2PName) + "Id").AsInt();
+			P2PGameToken = Ready.Get(std::string(P2PName) + "Token").AsString();
 			// Keep reading what it prints so it never blocks on a full pipe.
 			const int Fd = StdoutFd;
 			const bool bVerbose = std::getenv("GFMP_VERBOSE") != nullptr;

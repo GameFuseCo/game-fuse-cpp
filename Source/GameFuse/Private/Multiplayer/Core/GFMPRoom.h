@@ -160,7 +160,7 @@ public:
 	 */
 	bool Send(const std::string& Type, const Value& Data, std::string* Error = nullptr);
 
-	/** The biggest message Send takes, in bytes (4 KB; the relay setup of P2P Multiplayer raises it). */
+	/** The biggest message Send takes, in bytes (4 KB; P2P Multiplayer raises it for its rooms). */
 	void SetMessageMaxBytes(size_t Bytes) { MessageMaxBytes = Bytes; }
 
 	/** Leaves on purpose. Room code hears playerLeft(..., 'quit'); this room closes with 'left'. */

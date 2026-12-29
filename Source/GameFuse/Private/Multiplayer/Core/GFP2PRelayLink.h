@@ -8,8 +8,8 @@
 
 // GameFuse P2P Multiplayer core: the relay link (P2P-CONTRACT.md section 4).
 //
-// The same host-player model as the direct link, but every frame goes through a room on the
-// GameFuse multiplayer server (the built-in relay room code), which only forwards. It is
+// How a P2P session's frames travel: every frame goes through a room on the GameFuse
+// multiplayer server (the built-in relay room code), which only forwards. It is
 // built on the room-code client (FRoom): the room tells who the host is ('host'), the game
 // round ('round') and passes frames ('r').
 

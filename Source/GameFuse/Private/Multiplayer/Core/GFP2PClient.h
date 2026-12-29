@@ -8,10 +8,10 @@
 
 // GameFuse P2P Multiplayer core: the entry point (P2P-CONTRACT.md section 5).
 //
-// GameFuse matches the players and makes the game round; the players then send game data to
-// each other. One player's game is the host. The client asks GameFuse how this game's
-// players connect (GET /api/v3/p2p/config): "direct" (WebRTC data channels) or "relay"
-// (through the GameFuse multiplayer server). Game code is the same for both.
+// GameFuse matches the players and makes the game round. One player's game is the host and
+// holds the shared state; every message passes through a GameFuse multiplayer server that
+// only forwards it (the relay link, GFP2PRelayLink). The client asks GameFuse whether the
+// game is set up for this before every join (GET /api/v3/p2p/config).
 //
 //   auto P2P = FP2PClient::Create(Config, Platform);
 //   P2P->SignInAsGuest([](const FError& Error) { ... });     // or P2P->UseToken(Token)
@@ -28,7 +28,6 @@
 #include "GFMPClient.h"
 #include "GFMPTransport.h"
 #include "GFMPValue.h"
-#include "GFP2PPeer.h"
 #include "GFP2PSession.h"
 
 namespace GameFuseMP {
@@ -41,18 +40,11 @@ struct FP2PClientConfig
 	std::string GameToken;
 	/** Sent as the client version when the join options do not have one (empty = none). */
 	std::string ClientVersion;
-	/** The game's own STUN / TURN servers for direct connections. Empty = the ones GameFuse gives. */
-	std::vector<FP2PIceServer> IceServers;
-	/** Direct: a queue session still alone after this many seconds leaves and closes with 'no_match'. */
-	double NoMatchSeconds = 180;
-	/** Direct: how often to sync while players are connecting, in seconds; 0 = what GameFuse says (1 and 2). For tests. */
-	double SyncFastSeconds = 0;
-	double SyncOpenSeconds = 0;
 };
 
 struct FP2PJoinOptions
 {
-	/** How many players the room holds: 2 to 16 (relay: up to 32). */
+	/** How many players the room holds: 2 to 32. */
 	int MaxPlayers = 2;
 	/** Only players with the same client version are matched in a queue. Empty = the config's. */
 	std::string ClientVersion;
@@ -84,14 +76,12 @@ public:
 	bool IsGuest() const { return Inner->IsGuest(); }
 	bool IsSignedIn() const { return Inner->IsSignedIn(); }
 	const FP2PClientConfig& Config() const { return ClientConfig; }
-	void SetNoMatchSeconds(double Seconds) { ClientConfig.NoMatchSeconds = Seconds; }
-	void SetIceServers(std::vector<FP2PIceServer> Servers) { ClientConfig.IceServers = std::move(Servers); }
 
 	/**
 	 * Joins the oldest open room of this queue (same client version and size), or opens one
 	 * and waits in it as its host. The session comes back at once, also when nobody else is
 	 * there yet. Errors carry a Code: 'not_enabled', 'wrong_setup', 'country_not_allowed',
-	 * 'not_found', 'full', 'no_direct', 'cancelled', 'busy', 'no_match'.
+	 * 'not_found', 'full', 'cancelled', 'busy', 'no_match'.
 	 */
 	void JoinQueue(const std::string& Queue, const FP2PJoinOptions& Options, FJoinDone Done);
 	/** Opens a private room, this player is its host. Share Session->Code(). */
@@ -119,7 +109,7 @@ private:
 
 	FP2PClientConfig ClientConfig;
 	FPlatform Platform;
-	std::shared_ptr<FClient> Inner; // the sign-in, and the room-code client the relay setup uses
+	std::shared_ptr<FClient> Inner; // the sign-in, and the multiplayer server client the relay link is built on
 	std::vector<std::shared_ptr<FPending>> PendingJoins;
 	std::vector<std::weak_ptr<FP2PSession>> QueueSessions;
 
@@ -127,7 +117,6 @@ private:
 	/** A GameFuse API call as this player (Body empty = GET). A guest the server no longer knows is replaced once. */
 	void Call(const std::string& Path, const std::string& Body, FCallDone Done, bool bRetried = false);
 	void Join(FRequest Request, FJoinDone Done);
-	void JoinDirect(const std::shared_ptr<FPending>& Pending, const FRequest& Request, const Value& Setup);
 	void JoinRelay(const std::shared_ptr<FPending>& Pending, const FRequest& Request);
 	void Finish(const std::shared_ptr<FPending>& Pending, std::shared_ptr<FP2PSession> Session, const FError& Error);
 };

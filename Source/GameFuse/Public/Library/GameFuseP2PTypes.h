@@ -36,11 +36,11 @@ struct GAMEFUSE_API FGFP2PPlayer
 	UPROPERTY(BlueprintReadOnly, Category = "GameFuse|P2P Multiplayer")
 	int32 Seat = 0;
 
-	/** True for the host itself, and for a player the host has an open connection to */
+	/** Whether the player is connected to the multiplayer server right now (false while they are dropped and may come back) */
 	UPROPERTY(BlueprintReadOnly, Category = "GameFuse|P2P Multiplayer")
 	bool bConnected = true;
 
-	/** What the player joined with, as JSON text, e.g. {"skin":"red"}. Every player's options are here, on the P2P setup and on the relay setup. */
+	/** What the player joined with, as JSON text, e.g. {"skin":"red"}. Every player's options are here. */
 	UPROPERTY(BlueprintReadOnly, Category = "GameFuse|P2P Multiplayer")
 	FString OptionsJson = TEXT("{}");
 
@@ -54,7 +54,7 @@ struct GAMEFUSE_API FGFP2PJoinOptions
 {
 	GENERATED_BODY()
 
-	/** How many players the room holds: 2 to 16 (relay setup: up to 32). Join Room does not use it. */
+	/** How many players the room holds: 2 to 32. Join Room does not use it. */
 	UPROPERTY(BlueprintReadWrite, EditAnywhere, Category = "GameFuse|P2P Multiplayer")
 	int32 MaxPlayers = 2;
 
@@ -115,25 +115,6 @@ struct GAMEFUSE_API FGFP2PResult
 	FString MetadataJson;
 };
 
-/** A STUN or TURN server for direct connections (only needed to use your own instead of the ones GameFuse gives). */
-USTRUCT(BlueprintType, Category = "GameFuse|P2P Multiplayer")
-struct GAMEFUSE_API FGFP2PIceServer
-{
-	GENERATED_BODY()
-
-	/** For example stun:stun.example.com:3478 or turn:turn.example.com:3478 */
-	UPROPERTY(BlueprintReadWrite, EditAnywhere, Category = "GameFuse|P2P Multiplayer")
-	TArray<FString> Urls;
-
-	/** For a TURN server */
-	UPROPERTY(BlueprintReadWrite, EditAnywhere, Category = "GameFuse|P2P Multiplayer")
-	FString Username;
-
-	/** For a TURN server */
-	UPROPERTY(BlueprintReadWrite, EditAnywhere, Category = "GameFuse|P2P Multiplayer")
-	FString Credential;
-};
-
 // ---- Session events (bind in Blueprints or with AddDynamic) ----
 
 /** The player list changed */
@@ -154,9 +135,6 @@ DECLARE_DYNAMIC_MULTICAST_DELEGATE_OneParam(FGFP2PRoundEvent, const FGFP2PRound&
 /** End did not go through: GameFuse did not save the results, and the session is still open. Error says why, in words */
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_OneParam(FGFP2PEndFailedEvent, const FString&, Error);
 
-/** On the host: a player was matched but could not connect to the host's game (a strict NAT or a VPN can block direct connections) */
-DECLARE_DYNAMIC_MULTICAST_DELEGATE_OneParam(FGFP2PConnectFailedEvent, const FGFP2PPlayer&, Player);
-
 // (Reconnecting / Reconnected use FGFRoomEvent; Closed uses FGFRoomClosedEvent, from GameFuseMultiplayerTypes.h.)
 
 /** C++ twins of the events above: bind with AddLambda / AddUObject, no UFUNCTION needed */
@@ -167,11 +145,10 @@ DECLARE_MULTICAST_DELEGATE_ThreeParams(FGFP2PMessageNative, const FString& /*Typ
 DECLARE_MULTICAST_DELEGATE_TwoParams(FGFP2PStateNative, const TSharedPtr<FJsonObject>& /*State*/, const TSharedPtr<FJsonObject>& /*Patch*/);
 DECLARE_MULTICAST_DELEGATE_OneParam(FGFP2PRoundNative, const FGFP2PRound& /*Round*/);
 DECLARE_MULTICAST_DELEGATE_OneParam(FGFP2PEndFailedNative, const FString& /*Error*/);
-DECLARE_MULTICAST_DELEGATE_OneParam(FGFP2PConnectFailedNative, const FGFP2PPlayer& /*Player*/);
 
 // ---- Callbacks ----
 
-/** C++: a join finished. Session is null on failure; Error.Code says why ("not_found", "full", "wrong_setup", "no_direct", "cancelled"...) */
+/** C++: a join finished. Session is null on failure; Error.Code says why ("not_found", "full", "wrong_setup", "cancelled"...) */
 DECLARE_DELEGATE_ThreeParams(FGFP2PJoinCallback, bool /*bSuccess*/, UGameFuseP2PSession* /*Session*/, const FGFMultiplayerError& /*Error*/);
 
 /** Blueprint: a join finished */

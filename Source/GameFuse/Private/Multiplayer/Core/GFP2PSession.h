@@ -9,11 +9,10 @@
 // GameFuse P2P Multiplayer core: a session (game-fuse-rails/multiplayer/P2P-CONTRACT.md).
 //
 // One player's game is the host and holds the shared state; the others are clients and talk
-// only to the host. The session does the part that is the same however the players are
-// connected: who is host, the frames of contract section 3, the shared state (JSON merge
-// patch, RFC 7396) and the events. How frames travel is behind IP2PLink, which has two
-// kinds: direct (GFP2PDirectLink, WebRTC data channels) and relay (GFP2PRelayLink, through
-// the GameFuse multiplayer server).
+// only to the host. The session does who is host, the frames of contract section 3, the
+// shared state (JSON merge patch, RFC 7396) and the events. How frames travel is behind
+// IP2PLink: the relay link (GFP2PRelayLink) passes them through the GameFuse multiplayer
+// server, which only forwards them.
 
 #pragma once
 
@@ -51,7 +50,7 @@ struct FP2PPlayer
 	int64_t Id = 0;
 	std::string Name;
 	int Seat = 0;
-	/** The host itself, or a player the host has an open connection to. */
+	/** Whether the player is connected to the multiplayer server right now. */
 	bool bConnected = true;
 	/** What the player joined with. */
 	Value Options = Value::MakeObject();
@@ -73,8 +72,6 @@ struct FP2PLinkEvents
 	std::function<void(const std::string& Reason, const std::string& Detail)> OnClosed;
 	/** On the host: Lock, Kick or End did not go through. Call: "lock" | "kick" | "end". The session stays open. */
 	std::function<void(const std::string& Call, const std::string& Error)> OnCallFailed;
-	/** On the host, direct only: this player was matched and is there, but their connection to the host has not opened in time. */
-	std::function<void(const FP2PPlayer& Player)> OnConnectFailed;
 };
 
 /** How a session's frames travel, and the room it is in. */
@@ -83,7 +80,7 @@ class IP2PLink
 public:
 
 	virtual ~IP2PLink() = default;
-	/** "direct" or "relay". */
+	/** "relay". */
 	virtual std::string Transport() const = 0;
 	virtual std::string Code() const = 0;
 	virtual FP2PPlayer Me() const = 0;
@@ -126,7 +123,6 @@ public:
 	using FClosedListener = std::function<void(const std::string& Reason, const std::string& Detail)>;
 	/** Call: "lock" | "kick" | "end". */
 	using FCallFailedListener = std::function<void(const std::string& Call, const std::string& Error)>;
-	using FConnectFailedListener = std::function<void(const FP2PPlayer& Player)>;
 
 	static std::shared_ptr<FP2PSession> Create(std::shared_ptr<IP2PLink> InLink);
 
@@ -139,7 +135,7 @@ public:
 
 	/** The room's 6-character code. */
 	std::string Code() const { return Link->Code(); }
-	/** "direct" or "relay". */
+	/** Always "relay": through the GameFuse multiplayer server. */
 	std::string Transport() const { return Link->Transport(); }
 	const FP2PPlayer& Me() const { return MePlayer; }
 	const std::vector<FP2PPlayer>& Players() const { return PlayerList; }
@@ -168,10 +164,6 @@ public:
 	 *   closed       (reason, detail): 'ended' | 'kicked' | 'left' | 'lost' | 'no_match'
 	 *   call failed  (call, error) on the host: GameFuse did not take Lock, Kick or End
 	 *                ("lock" | "kick" | "end"). The session stays open; call it again.
-	 *   connect failed (player) on the host, direct only: the player was matched and has been
-	 *                there for 20 seconds, but their direct connection to the host never opened
-	 *                (a strict NAT or a VPN can block it). Once for a player; again only if they
-	 *                connected later and then got stuck again. The session stays open.
 	 */
 	FListenerId OnPlayers(FPlayersListener Listener);
 	FListenerId OnHost(FHostListener Listener);
@@ -182,7 +174,6 @@ public:
 	FListenerId OnReconnected(FEventListener Listener);
 	FListenerId OnClosed(FClosedListener Listener);
 	FListenerId OnCallFailed(FCallFailedListener Listener);
-	FListenerId OnConnectFailed(FConnectFailedListener Listener);
 	void Off(FListenerId Id);
 
 	/**
@@ -261,7 +252,6 @@ private:
 	std::vector<FListener<FEventListener>> ReconnectedListeners;
 	std::vector<FListener<FClosedListener>> ClosedListeners;
 	std::vector<FListener<FCallFailedListener>> CallFailedListeners;
-	std::vector<FListener<FConnectFailedListener>> ConnectFailedListeners;
 	FListenerId NextListenerId = 1;
 
 	// Kept for the first listener of each kind.
@@ -284,7 +274,6 @@ private:
 	void HandleRound(const Value& Round);
 	void HandleClosed(const std::string& Reason, const std::string& Detail);
 	void HandleCallFailed(const std::string& Call, const std::string& Error);
-	void HandleConnectFailed(const FP2PPlayer& Player);
 	/** The state to change in place (a copy first when a listener is reading it). */
 	Value& MutableState();
 

@@ -156,8 +156,6 @@ public:
 	std::map<std::string, std::string> Items;
 };
 
-class IP2PPeerFactory; // GFP2PPeer.h
-
 /** Everything the core uses from the outside world. */
 struct FPlatform
 {
@@ -168,8 +166,6 @@ struct FPlatform
 	std::shared_ptr<IStorage> Storage;
 	/** What Resume needs to get back into a room (`gamefuse.room.<gameId>`). */
 	std::shared_ptr<IStorage> SessionStorage;
-	/** Optional: makes the direct connections of P2P Multiplayer (WebRTC). Without it only its relay setup works. */
-	std::shared_ptr<IP2PPeerFactory> Peers;
 	/** Optional: diagnostic lines. */
 	std::function<void(const std::string& Line)> Log;
 };

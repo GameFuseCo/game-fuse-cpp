@@ -1,17 +1,17 @@
 #!/bin/sh
-# Runs the P2P Multiplayer automation tests inside Unreal Engine (Mac): real WebRTC data channels
-# between two Unreal sessions, and between an Unreal session and a player of the GameFuse
-# JavaScript SDK in Node (once with the Node player as the host, once with the Unreal one).
+# Runs the P2P Multiplayer automation tests inside Unreal Engine (Mac): two Unreal sessions, and
+# an Unreal session and a player of the GameFuse JavaScript SDK in Node (once with the Node player
+# as the host, once with the Unreal one), with the test stack's multiplayer server passing their
+# messages on.
 #
 #   UE_ROOT=/Users/Shared/Epic\ Games/UE_5.9 Tests/Interop/run_unreal_p2p_tests.sh
 #
 # It copies the plugin into a small project in a work folder, builds it for the editor, starts the
-# GameFuse multiplayer test stack and runs GameFuse.P2P.Session.ConnectFailed (which needs no stack),
-# GameFuse.P2P.Direct.TwoSessions and GameFuse.P2P.Direct.Interop.
+# GameFuse multiplayer test stack and runs GameFuse.P2P.TwoSessions and GameFuse.P2P.Interop.
 #
 #   UE_ROOT                    the engine (default /Users/Shared/Epic Games/UE_5.9)
 #   GAMEFUSE_MULTIPLAYER_DIR   game-fuse-rails/multiplayer (default ../game-fuse-rails/multiplayer)
-#   GAMEFUSE_JS_DIR            game-fuse-js, with node-datachannel installed (default ../game-fuse-js)
+#   GAMEFUSE_JS_DIR            game-fuse-js (default ../game-fuse-js)
 #   GFMP_RAILS_PORT, GFMP_HOST_PORT   the stack's ports (default 3193, 2693)
 #   GFP2P_WORK                 the work folder (default gamefuse-p2p-unreal in the temp folder)
 set -u
@@ -47,7 +47,7 @@ if ! "$DOTNET" "$UE_ROOT/Engine/Binaries/DotNET/UnrealBuildTool/UnrealBuildTool.
 fi
 
 echo "== starting the test stack"
-(cd "$MULTIPLAYER_DIR" && exec node scripts/test-stack.mjs --rails-port "$RAILS_PORT" --host-port "$HOST_PORT" --p2p-fast) > "$WORK/stack.log" 2>&1 &
+(cd "$MULTIPLAYER_DIR" && exec node scripts/test-stack.mjs --rails-port "$RAILS_PORT" --host-port "$HOST_PORT") > "$WORK/stack.log" 2>&1 &
 STACK_PID=$!
 NODE_PID=""
 trap 'kill $STACK_PID $NODE_PID 2>/dev/null' EXIT
@@ -64,8 +64,11 @@ done
 READY="$(grep '"ready":true' "$WORK/stack.log")"
 value() { printf '%s' "$READY" | sed -E "s/.*\"$1\":\"?([^\",}]*)\"?.*/\1/"; }
 API="$(value apiUrl)"
-GAME_ID="$(value p2pGameId)"
-GAME_TOKEN="$(value p2pGameToken)"
+# The game set up for P2P Multiplayer. (The stack has called it "relayGame"; "p2pGame" is taken when it names no other.)
+case "$READY" in
+	*'"relayGameId"'*) GAME_ID="$(value relayGameId)"; GAME_TOKEN="$(value relayGameToken)" ;;
+	*) GAME_ID="$(value p2pGameId)"; GAME_TOKEN="$(value p2pGameToken)" ;;
+esac
 
 FAILED=0
 # run_test <label> <test> <log> [more editor arguments]
@@ -96,24 +99,21 @@ node_result() {
 	NODE_PID=""
 }
 
-echo "== a session on a link made in the test"
-run_test "Unreal: On Connect Failed reaches the host's game" GameFuse.P2P.Session.ConnectFailed "$WORK/connect-failed.log"
-
 echo "== two Unreal sessions"
-run_test "Unreal: two sessions, direct, over WebRTC" GameFuse.P2P.Direct.TwoSessions "$WORK/two-sessions.log"
+run_test "Unreal: two sessions" GameFuse.P2P.TwoSessions "$WORK/two-sessions.log"
 
 echo "== an Unreal session and a JavaScript SDK player: the JavaScript player is the host"
 QUEUE="interop-js-host-$$"
 node_player host "$QUEUE" "$WORK/node-host.log"
-run_test "Unreal: client of a JavaScript SDK host" GameFuse.P2P.Direct.Interop "$WORK/interop-js-host.log" -GameFuseP2PQueue="$QUEUE"
+run_test "Unreal: client of a JavaScript SDK host" GameFuse.P2P.Interop "$WORK/interop-js-host.log" -GameFuseP2PQueue="$QUEUE"
 node_result "JavaScript SDK: host of an Unreal client" "$WORK/node-host.log"
 
 echo "== an Unreal session and a JavaScript SDK player: the Unreal player is the host"
 QUEUE="interop-unreal-host-$$"
 node_player client "$QUEUE" "$WORK/node-client.log"
-run_test "Unreal: host of a JavaScript SDK client" GameFuse.P2P.Direct.Interop "$WORK/interop-unreal-host.log" -GameFuseP2PQueue="$QUEUE"
+run_test "Unreal: host of a JavaScript SDK client" GameFuse.P2P.Interop "$WORK/interop-unreal-host.log" -GameFuseP2PQueue="$QUEUE"
 node_result "JavaScript SDK: client of an Unreal host" "$WORK/node-client.log"
 
 echo
-echo "$((6 - FAILED)) passed, $FAILED failed"
+echo "$((5 - FAILED)) passed, $FAILED failed"
 [ $FAILED -eq 0 ]

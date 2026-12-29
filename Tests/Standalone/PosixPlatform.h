@@ -152,11 +152,9 @@ public:
 	std::string HostUrl;
 	int64_t GameId = 0;
 	std::string GameToken;
-	/** The game set up for P2P Multiplayer (players connect directly), and the one for its relay setup. */
+	/** The game set up for P2P Multiplayer. */
 	int64_t P2PGameId = 0;
 	std::string P2PGameToken;
-	int64_t RelayGameId = 0;
-	std::string RelayGameToken;
 
 private:
 

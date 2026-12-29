@@ -1,6 +1,6 @@
 // A P2P Multiplayer player made with the GameFuse JavaScript SDK, run in Node, for the Unreal
-// automation test GameFuse.P2P.Direct.Interop (Source/GameFuse/Private/Multiplayer/Tests/GameFuseP2PTests.cpp).
-// It and the Unreal player meet in a queue and connect with real WebRTC data channels.
+// automation test GameFuse.P2P.Interop (Source/GameFuse/Private/Multiplayer/Tests/GameFuseP2PTests.cpp).
+// It and the Unreal player meet in a queue; a GameFuse multiplayer server passes their messages on.
 //
 //   node node-player.mjs --sdk <game-fuse-js>/V3/gameFuseP2PMultiplayer.js --api http://localhost:3191
 //        --game-id <id> --game-token <token> --queue <queue> --role host|client
@@ -37,8 +37,7 @@ async function until(check, what, timeoutMs) {
 async function join() {
   const end = Date.now() + 240_000;
   while (Date.now() < end) {
-    // iceServers: []: both players are on this machine, so no STUN server is asked.
-    const p2p = new GameFuseP2PMultiplayer({ apiUrl: argument('api'), gameId: Number(argument('game-id')), gameToken: argument('game-token'), iceServers: [] });
+    const p2p = new GameFuseP2PMultiplayer({ apiUrl: argument('api'), gameId: Number(argument('game-id')), gameToken: argument('game-token') });
     await p2p.signInAsGuest();
     const session = await p2p.joinQueue(argument('queue'), { maxPlayers: 2, clientVersion: '1', options: { sdk: 'js' } });
     if (role === 'host' || !session.isHost) return session;
@@ -50,15 +49,16 @@ async function join() {
 
 async function main() {
   const session = await join();
-  say(`in room ${session.code} as the ${session.isHost ? 'host' : 'client'}`);
+  say(`in room ${session.code} as the ${session.isHost ? 'host' : 'client'}, transport ${session.transport}`);
+  if (session.transport !== 'relay') throw new Error(`the transport is ${session.transport}`);
   const messages = [];
   let closed = null;
   session.on('message', (type, data, from) => messages.push({ type, data, from: from.id }));
   session.on('closed', (reason) => { closed = reason; });
   const message = (type) => messages.find((m) => m.type === type);
 
-  await until(() => session.players.length === 2 && session.players.every((p) => p.connected) && session.host, 'the Unreal player to connect', 240_000);
-  say('connected to the Unreal player');
+  await until(() => session.players.length === 2 && session.players.every((p) => p.connected) && session.host, 'the Unreal player to join', 240_000);
+  say('the Unreal player is here');
   const isHost = session.isHost;
   if (isHost) session.setState({ host: 'js' });
   session.broadcast('hello', { sdk: 'js' });
@@ -90,10 +90,5 @@ try {
   failed = true;
   console.error(`[node player] FAILED: ${error.message}`);
 }
-// node-datachannel can keep the process running after every connection is closed; this stops it.
-await sleep(700);
-try {
-  const nodeDataChannel = createRequire(sdkPath)('node-datachannel');
-  nodeDataChannel.cleanup?.();
-} catch { /* nothing to clean up */ }
+await sleep(300);
 process.exit(failed ? 1 : 0);

@@ -21,7 +21,6 @@
 #include "WebSocketsModule.h"
 
 #include "Library/GameFuseLog.h"
-#include "Multiplayer/GameFuseP2PWebRTC.h"
 
 #include <cmath>
 #include <memory>
@@ -361,7 +360,6 @@ GameFuseMP::FPlatform MakeUnrealPlatform()
 	Platform.Storage = Storage;
 	// Kept on disk too, so a game that restarts quickly can Resume into the seat it held.
 	Platform.SessionStorage = Storage;
-	Platform.Peers = MakeP2PPeerFactory();
 	Platform.Log = [](const std::string& Line) {
 		UE_LOG(LogGameFuse, Log, TEXT("%s"), *ToFString(Line));
 	};

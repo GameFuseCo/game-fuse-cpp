@@ -29,7 +29,8 @@ class Value;
 /**
  * A P2P session you are in. Get one from UGameFuseP2PMultiplayer (Join Queue, Create Room,
  * Join Room). One player's game is the host: it holds the shared state, and every other
- * player talks only to it. Bind the events, send messages, and Leave when done.
+ * player talks only to it. Messages pass through a GameFuse multiplayer server that only
+ * forwards them. Bind the events, send messages, and Leave when done.
  *
  * What arrives before anything is bound to an event (messages, the host, the player list,
  * the state, the round) is kept and delivered once something is bound, so nothing is lost
@@ -77,22 +78,12 @@ public:
 	FGFRoomClosedEvent OnClosed;
 
 	/**
-	 * End did not go through: GameFuse could not be reached (after three tries) or refused the
-	 * results. Nobody was told the session ended and it is still open: call End again, or Leave.
+	 * End did not go through: the results were too long to send. Nobody was told the session
+	 * ended and it is still open: call End again with less, or Leave.
 	 * (When End works, On Closed fires with "ended" instead.) Error is also in Get Last Error.
 	 */
 	UPROPERTY(BlueprintAssignable, Category = "GameFuse|P2P Multiplayer")
 	FGFP2PEndFailedEvent OnEndFailed;
-
-	/**
-	 * On the host only, P2P setup only: a player was matched and has been in the room for 20 seconds,
-	 * but their direct connection to this game never opened (a strict NAT or a VPN can block it).
-	 * Fires once for that player; again only if they connected later and then got stuck again.
-	 * The session stays open and the player may still get through: wait, Kick them, or go on without them.
-	 * Never fires on a client or with the relay setup.
-	 */
-	UPROPERTY(BlueprintAssignable, Category = "GameFuse|P2P Multiplayer")
-	FGFP2PConnectFailedEvent OnConnectFailed;
 
 	/** C++ twins: they fire at the same moment as the events above and take a lambda (AddLambda) */
 	FGFP2PPlayersNative OnPlayersNative;
@@ -106,7 +97,6 @@ public:
 	FGFRoomEventNative OnReconnectedNative;
 	FGFRoomClosedNative OnClosedNative;
 	FGFP2PEndFailedNative OnEndFailedNative;
-	FGFP2PConnectFailedNative OnConnectFailedNative;
 
 #pragma endregion
 
@@ -116,7 +106,7 @@ public:
 	UFUNCTION(BlueprintPure, Category = "GameFuse|P2P Multiplayer")
 	FString GetCode() const;
 
-	/** How the players are connected: "direct" (to each other) or "relay" (through the GameFuse multiplayer server) */
+	/** How the players' messages travel: always "relay" (through the GameFuse multiplayer server) */
 	UFUNCTION(BlueprintPure, Category = "GameFuse|P2P Multiplayer")
 	FString GetTransport() const;
 
@@ -155,8 +145,8 @@ public:
 
 	/**
 	 * Why the last call on this session returned false, in words (empty when it did not).
-	 * Also set when a Lock, Kick or End that returned true did not go through afterwards
-	 * (GameFuse could not be reached or refused it); that is logged as a warning too.
+	 * Also set when a Lock, Kick or End that returned true could not be sent after all
+	 * (too long to send); that is logged as a warning too.
 	 */
 	UFUNCTION(BlueprintPure, Category = "GameFuse|P2P Multiplayer")
 	FString GetLastError() const;
@@ -193,8 +183,8 @@ public:
 #pragma region Host only
 
 	// Each of these returns false on a client, with Get Last Error "Only the host can ...".
-	// Lock, Kick and End return true once the call is on its way; if GameFuse then does not take
-	// it, Get Last Error says why (and for End, On End Failed fires).
+	// Lock, Kick and End return true once the call is on its way; if it then cannot be sent,
+	// Get Last Error says why (and for End, On End Failed fires).
 
 	/** Host only: replaces the whole shared state. StateJson: a JSON object as text, at most 48 KB. */
 	UFUNCTION(BlueprintCallable, DisplayName = "Set State (JSON)", Category = "GameFuse|P2P Multiplayer")
@@ -221,9 +211,8 @@ public:
 
 	/**
 	 * Host only: saves the results to the game round and closes the session for everyone ("ended").
-	 * GameFuse is asked first. When it has saved the results, On Closed fires with "ended" for
-	 * every player. When it cannot be reached (three tries) or refuses, On End Failed fires and
-	 * the session stays open.
+	 * The multiplayer server saves the results, then On Closed fires with "ended" for every
+	 * player. When the results are too long to send, On End Failed fires and the session stays open.
 	 * @param Results One entry for each player (may be empty)
 	 * @param MetadataJson Anything else to save with the round, as JSON text. Empty = none.
 	 * @return False on a client or with bad JSON (see Get Last Error). True: the call is on its way.

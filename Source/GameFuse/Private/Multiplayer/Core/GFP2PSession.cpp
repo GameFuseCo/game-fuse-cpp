@@ -165,11 +165,6 @@ void FP2PSession::Start()
 			Self->HandleCallFailed(Call, Error);
 		}
 	};
-	Events.OnConnectFailed = [Weak](const FP2PPlayer& Player) {
-		if (std::shared_ptr<FP2PSession> Self = Weak.lock()) {
-			Self->HandleConnectFailed(Player);
-		}
-	};
 	Link->Start(std::move(Events));
 }
 
@@ -290,16 +285,8 @@ FP2PSession::FListenerId FP2PSession::OnCallFailed(FCallFailedListener Listener)
 	return Id;
 }
 
-FP2PSession::FListenerId FP2PSession::OnConnectFailed(FConnectFailedListener Listener)
-{
-	const FListenerId Id = NextListenerId++;
-	ConnectFailedListeners.push_back({Id, std::move(Listener)});
-	return Id;
-}
-
 void FP2PSession::Off(FListenerId Id)
 {
-	P2PSessionDetail::RemoveListener(ConnectFailedListeners, Id);
 	P2PSessionDetail::RemoveListener(CallFailedListeners, Id);
 	P2PSessionDetail::RemoveListener(PlayersListeners, Id);
 	P2PSessionDetail::RemoveListener(HostListeners, Id);
@@ -463,21 +450,6 @@ void FP2PSession::HandleCallFailed(const std::string& Call, const std::string& E
 	for (const auto& Listener : Listeners) {
 		if (Listener.Callback) {
 			Listener.Callback(Call, Error);
-		}
-	}
-}
-
-void FP2PSession::HandleConnectFailed(const FP2PPlayer& Player)
-{
-	// Only the host hears it, and never about itself.
-	if (bClosed || !bIsHost || Player.Id == MePlayer.Id) {
-		return;
-	}
-	std::shared_ptr<FP2PSession> Self = shared_from_this(); // a listener may drop the session
-	const auto Listeners = ConnectFailedListeners;
-	for (const auto& Listener : Listeners) {
-		if (Listener.Callback) {
-			Listener.Callback(Player);
 		}
 	}
 }

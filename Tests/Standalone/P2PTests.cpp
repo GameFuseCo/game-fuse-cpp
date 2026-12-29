@@ -1,21 +1,16 @@
 // P2P Multiplayer tests (game-fuse-rails/multiplayer/P2P-CONTRACT.md).
 //
 // Unit tests: the session (roles, frames, shared state, events) over a fake link.
-// Integration tests: real sessions against the shared GameFuse test stack, once for each
-// transport. "relay" is the real thing end to end (the multiplayer server and its built-in
-// relay room code). "direct" uses the real GameFuse room, sync and connection messages of the
-// fake Rails, with fake peers standing in for WebRTC (FakePeers.h); the real WebRTC peers
-// are tested inside Unreal (the GameFuse.P2P automation tests).
+// Integration tests: real sessions against the shared GameFuse test stack, the real thing end
+// to end (the multiplayer server and its built-in relay room code, which only forwards).
 
 #include <map>
 #include <memory>
 #include <string>
 #include <vector>
 
-#include "FakePeers.h"
 #include "GFMPJson.h"
 #include "GFP2PClient.h"
-#include "GFP2PDirectLink.h"
 #include "GFP2PSession.h"
 #include "IntegrationSupport.h"
 #include "PosixPlatform.h"
@@ -153,7 +148,6 @@ struct FSeen
 	std::vector<Value> Rounds;
 	std::vector<std::string> Closed; // "<reason>" or "<reason>: <detail>"
 	std::vector<std::string> Failed; // "<call>: <error>"
-	std::vector<std::string> ConnectFailed; // "<id> <name>" and " connected" if the player was said to be connected
 	int Reconnecting = 0;
 	int Reconnected = 0;
 
@@ -171,9 +165,6 @@ struct FSeen
 		Session->OnPlayers([this](const std::vector<FP2PPlayer>& List) { Players.push_back(List); });
 		Session->OnRound([this](const Value& Round) { Rounds.push_back(Round); });
 		Session->OnCallFailed([this](const std::string& Call, const std::string& Error) { Failed.push_back(Call + ": " + Error); });
-		Session->OnConnectFailed([this](const FP2PPlayer& Player) {
-			ConnectFailed.push_back(std::to_string(Player.Id) + " " + Player.Name + (Player.bConnected ? " connected" : ""));
-		});
 		Session->OnReconnecting([this]() { ++Reconnecting; });
 		Session->OnReconnected([this]() { ++Reconnected; });
 		Session->OnClosed([this](const std::string& Reason, const std::string& Detail) {
@@ -504,57 +495,6 @@ UNIT_TEST("p2p session: a frame the link refuses as too long fails the call with
 	CHECK(!Host->IsClosed() && SeenHost.Closed.empty());
 }
 
-UNIT_TEST("p2p session: connect failed reaches the host's game with the player; a client never hears it, the host not about itself, and nobody after closing")
-{
-	FFakeHub Hub;
-	auto Host = FP2PSession::Create(Hub.Add(1, "Ann", 0));
-	auto Bob = FP2PSession::Create(Hub.Add(2, "Bob", 1));
-	Hub.SetHost(1);
-	FSeen SeenHost;
-	FSeen SeenBob;
-	SeenHost.Listen(Host);
-	SeenBob.Listen(Bob);
-	FP2PPlayer Cid;
-	Cid.Id = 3;
-	Cid.Name = "Cid";
-	Cid.Seat = 2;
-	Cid.bConnected = false;
-
-	// the host's link says Cid could not connect: the host's game hears it, with the player
-	Hub.Links[1]->Events.OnConnectFailed(Cid);
-	CHECK_EQ(SeenHost.ConnectFailed, std::vector<std::string>({"3 Cid"}));
-	CHECK(!Host->IsClosed() && SeenHost.Closed.empty());
-
-	// a client's game never hears it, and the host's game never about itself
-	Hub.Links[2]->Events.OnConnectFailed(Cid);
-	CHECK(SeenBob.ConnectFailed.empty());
-	Hub.Links[1]->Events.OnConnectFailed(Host->Me());
-	CHECK_EQ(SeenHost.ConnectFailed.size(), size_t(1));
-
-	// a listener that was taken off hears nothing more
-	int Extra = 0;
-	const FP2PSession::FListenerId Id = Host->OnConnectFailed([&Extra](const FP2PPlayer&) { ++Extra; });
-	Hub.Links[1]->Events.OnConnectFailed(Cid);
-	CHECK_EQ(Extra, 1);
-	Host->Off(Id);
-	Hub.Links[1]->Events.OnConnectFailed(Cid);
-	CHECK_EQ(Extra, 1);
-	CHECK_EQ(SeenHost.ConnectFailed.size(), size_t(3));
-
-	// when the host changes, the new host hears it and the old one does not
-	Hub.Links[1]->Events.OnHost(2);
-	Hub.Links[2]->Events.OnHost(2);
-	Hub.Links[1]->Events.OnConnectFailed(Cid);
-	Hub.Links[2]->Events.OnConnectFailed(Cid);
-	CHECK_EQ(SeenHost.ConnectFailed.size(), size_t(3));
-	CHECK_EQ(SeenBob.ConnectFailed, std::vector<std::string>({"3 Cid"}));
-
-	// nothing after closing
-	Bob->Leave();
-	Hub.Links[2]->Events.OnConnectFailed(Cid);
-	CHECK_EQ(SeenBob.ConnectFailed.size(), size_t(1));
-}
-
 UNIT_TEST("p2p session: a state listener that changes the state keeps reading the state it was given; many small patches add up right")
 {
 	FFakeHub Hub;
@@ -644,12 +584,11 @@ private:
 
 } // namespace
 
-UNIT_TEST("p2p client: a join GameFuse refuses carries its reason as the Code, and 'busy' when it is taking too many calls")
+UNIT_TEST("p2p client: what GameFuse says about the game's setup decides the join: refused with its reason as the Code, not switched on, not set up for P2P, a way of connecting this version does not have")
 {
 	auto Http = std::make_shared<FCannedHttp>();
 	FPlatform Platform;
 	Platform.Http = Http;
-	Platform.Peers = std::make_shared<FFakePeerFactory>(nullptr);
 	FP2PClientConfig Config;
 	Config.ApiUrl = "http://api.test";
 	Config.GameId = 7;
@@ -668,19 +607,29 @@ UNIT_TEST("p2p client: a join GameFuse refuses carries its reason as the Code, a
 	CHECK(Http->Urls.empty());
 
 	Client->UseToken("player-token");
-	const std::string Direct = "{\"enabled\":true,\"kind\":\"p2p\",\"transport\":\"direct\",\"ice_servers\":[],\"max_players\":16}";
+	const std::string Relay = "{\"enabled\":true,\"kind\":\"relay\",\"transport\":\"relay\",\"ice_servers\":[],\"max_players\":32}";
+	const std::vector<std::string> OnlyConfig = {"http://api.test/api/v3/p2p/config"};
 
-	// too many calls: the limit answers 429 without a reason
-	Http->Answers = {{200, Direct}, {429, "Retry later"}};
+	// too many calls: the limit answers 429 without a reason, to the config call or to the join ticket
+	Http->Answers = {{429, "Retry later"}};
 	bDone = false;
 	Client->JoinQueue("1v1", FP2PJoinOptions(), Done);
 	CHECK(bDone);
 	CHECK_EQ(Error.Code, std::string("busy"));
 	CHECK_EQ(Error.Status, 429);
 	CHECK(Error.Message.find("too many calls") != std::string::npos);
-	CHECK_EQ(Http->Urls, std::vector<std::string>({"http://api.test/api/v3/p2p/config", "http://api.test/api/v3/p2p/queue"}));
+	CHECK_EQ(Http->Urls, OnlyConfig);
+	Http->Answers = {{200, Relay}, {429, "Retry later"}};
+	Http->Urls.clear();
+	bDone = false;
+	Client->JoinQueue("1v1", FP2PJoinOptions(), Done);
+	CHECK(bDone);
+	CHECK_EQ(Error.Code, std::string("busy"));
+	CHECK_EQ(Error.Status, 429);
+	// a game set up for P2P Multiplayer joins through the multiplayer server: a join ticket is the next call, and no room is asked of GameFuse
+	CHECK_EQ(Http->Urls, std::vector<std::string>({"http://api.test/api/v3/p2p/config", "http://api.test/api/v3/multiplayer/tickets"}));
 
-	// the config call itself can be the one that is refused
+	// the config call can be refused with a reason
 	Http->Answers = {{403, "{\"error\":\"Multiplayer is not available in your country.\",\"reason\":\"country_not_allowed\"}"}};
 	Http->Urls.clear();
 	bDone = false;
@@ -689,29 +638,50 @@ UNIT_TEST("p2p client: a join GameFuse refuses carries its reason as the Code, a
 	CHECK_EQ(Error.Code, std::string("country_not_allowed"));
 	CHECK_EQ(Error.Message, std::string("Multiplayer is not available in your country."));
 
-	// multiplayer switched off, and the size of the room checked before anything is asked for
-	Http->Answers = {{200, "{\"enabled\":false,\"kind\":null,\"transport\":null}"}, {200, Direct}};
+	// multiplayer switched off
+	Http->Answers = {{200, "{\"enabled\":false,\"kind\":null,\"transport\":null}"}};
 	Http->Urls.clear();
 	bDone = false;
 	Client->CreateRoom(FP2PJoinOptions(), Done);
 	CHECK(bDone);
 	CHECK_EQ(Error.Code, std::string("not_enabled"));
-	FP2PJoinOptions TooBig;
-	TooBig.MaxPlayers = 17;
-	bDone = false;
-	Client->CreateRoom(TooBig, Done);
-	CHECK(bDone && Error.Message.find("MaxPlayers must be from 2 to 16") != std::string::npos);
-	CHECK_EQ(Http->Urls.size(), size_t(2));
+	CHECK_EQ(Http->Urls, OnlyConfig);
 
-	// the account has used its P2P matchmaking for the month
-	Http->Answers = {{200, Direct}, {402, "{\"error\":\"This game has used its P2P matchmaking for the month.\",\"reason\":\"plan_limit\"}"}};
+	// the game runs room code on the servers: one P2P Multiplayer setup is named, nothing about a relay setup
+	Http->Answers = {{200, "{\"enabled\":true,\"kind\":\"servers\",\"transport\":null,\"ice_servers\":[],\"max_players\":32}"}};
 	Http->Urls.clear();
 	bDone = false;
 	Client->JoinQueue("1v1", FP2PJoinOptions(), Done);
 	CHECK(bDone);
-	CHECK_EQ(Error.Code, std::string("plan_limit"));
-	CHECK_EQ(Error.Status, 402);
-	CHECK_EQ(Error.Message, std::string("This game has used its P2P matchmaking for the month."));
+	CHECK_EQ(Error.Code, std::string("wrong_setup"));
+	CHECK(Error.Message.find("choose the P2P Multiplayer setup") != std::string::npos);
+	CHECK(Error.Message.find("relay") == std::string::npos);
+	CHECK_EQ(Http->Urls, OnlyConfig);
+
+	// a way of connecting this version does not have: the join fails and says so, and nothing is tried
+	for (const std::string Transport : {"direct", "something-new"}) {
+		Http->Answers = {{200, "{\"enabled\":true,\"kind\":\"p2p\",\"transport\":\"" + Transport + "\",\"ice_servers\":[{\"urls\":[\"stun:stun.test:3478\"]}],\"max_players\":16}"}, {200, "{\"room\":{\"id\":1}}"}};
+		Http->Urls.clear();
+		bDone = false;
+		Client->JoinQueue("1v1", FP2PJoinOptions(), Done);
+		CHECK(bDone);
+		CHECK_EQ(Error.Code, std::string("wrong_setup"));
+		CHECK(Error.Message.find("\"" + Transport + "\"") != std::string::npos);
+		CHECK(Error.Message.find("Update the plugin") != std::string::npos);
+		CHECK_EQ(Http->Urls, OnlyConfig);
+	}
+
+	// the size of the room is checked before anything more is asked for: 2 to 32
+	for (const int Players : {1, 33}) {
+		Http->Answers = {{200, Relay}};
+		Http->Urls.clear();
+		FP2PJoinOptions Wrong;
+		Wrong.MaxPlayers = Players;
+		bDone = false;
+		Client->CreateRoom(Wrong, Done);
+		CHECK(bDone && Error.Message.find("MaxPlayers must be from 2 to 32") != std::string::npos);
+		CHECK_EQ(Http->Urls, OnlyConfig);
+	}
 
 	// GameFuse cannot be reached
 	Http->Answers.clear();
@@ -724,12 +694,53 @@ namespace {
 
 const double Timeout = 20;
 
+/** A player's HTTP that the test can cut: after Cut() no call leaves and no answer comes back. */
+class FCuttableHttp : public IHttp
+{
+public:
+
+	FCuttableHttp(std::shared_ptr<FPosixHttp> InInner) :
+		Inner(std::move(InInner)) {}
+
+	std::shared_ptr<IHttpCall> Post(const std::string& Url, const FHeaders& Headers, const std::string& Body, FHttpDone Done) override
+	{
+		if (*CutFlag) {
+			return nullptr;
+		}
+		std::shared_ptr<bool> Flag = CutFlag;
+		return Inner->Post(Url, Headers, Body, [Flag, Done](const FHttpResponse& Response) {
+			if (!*Flag) {
+				Done(Response);
+			}
+		});
+	}
+
+	std::shared_ptr<IHttpCall> Get(const std::string& Url, const FHeaders& Headers, FHttpDone Done) override
+	{
+		if (*CutFlag) {
+			return nullptr;
+		}
+		std::shared_ptr<bool> Flag = CutFlag;
+		return Inner->Get(Url, Headers, [Flag, Done](const FHttpResponse& Response) {
+			if (!*Flag) {
+				Done(Response);
+			}
+		});
+	}
+
+	void Cut() { *CutFlag = true; }
+
+private:
+
+	std::shared_ptr<FPosixHttp> Inner;
+	std::shared_ptr<bool> CutFlag = std::make_shared<bool>(false);
+};
+
 struct FP2PHarness
 {
 	std::shared_ptr<FPosixHttp> RawHttp;
 	std::shared_ptr<FCuttableHttp> Http;
 	std::shared_ptr<FPosixWebSocketFactory> Sockets;
-	std::shared_ptr<FFakePeerFactory> Peers;
 	std::shared_ptr<FP2PClient> Client;
 	std::shared_ptr<FP2PSession> Session;
 	FSeen Seen;
@@ -768,7 +779,6 @@ struct FP2PHarness
 	void Vanish()
 	{
 		Http->Cut();
-		Peers->BreakAll();
 		for (const std::weak_ptr<FPosixWebSocket>& Weak : Sockets->Made) {
 			if (std::shared_ptr<FPosixWebSocket> Socket = Weak.lock()) {
 				Socket->ForceDrop();
@@ -779,27 +789,21 @@ struct FP2PHarness
 	}
 };
 
-std::unique_ptr<FP2PHarness> MakeP2P(bool bRelay, double NoMatchSeconds = 180)
+std::unique_ptr<FP2PHarness> MakeP2P()
 {
 	auto Player = std::make_unique<FP2PHarness>();
 	Player->RawHttp = std::make_shared<FPosixHttp>(Loop());
-	Player->Http = std::make_shared<FCuttableHttp>(Player->RawHttp, Loop());
+	Player->Http = std::make_shared<FCuttableHttp>(Player->RawHttp);
 	Player->Sockets = std::make_shared<FPosixWebSocketFactory>(Loop());
-	Player->Peers = std::make_shared<FFakePeerFactory>(Loop());
 	FP2PClientConfig Config;
 	Config.ApiUrl = Stack().ApiUrl;
-	Config.GameId = bRelay ? Stack().RelayGameId : Stack().P2PGameId;
-	Config.GameToken = bRelay ? Stack().RelayGameToken : Stack().P2PGameToken;
-	Config.NoMatchSeconds = NoMatchSeconds;
-	// The test stack's short host-change times need more frequent syncs than the 1 and 2 seconds GameFuse asks for.
-	Config.SyncFastSeconds = 0.25;
-	Config.SyncOpenSeconds = 0.5;
+	Config.GameId = Stack().P2PGameId;
+	Config.GameToken = Stack().P2PGameToken;
 	FPlatform Platform;
 	Platform.Http = Player->Http;
 	Platform.Sockets = Player->Sockets;
 	Platform.Scheduler = std::make_shared<FLoopScheduler>(Loop());
 	Platform.Storage = std::make_shared<FMemoryStorage>();
-	Platform.Peers = Player->Peers;
 	if (std::getenv("GFMP_VERBOSE")) {
 		Platform.Log = [](const std::string& Line) { std::fprintf(stderr, "      %s\n", Line.c_str()); };
 	}
@@ -870,10 +874,10 @@ FP2PJoinOptions Size(int MaxPlayers, const std::string& OptionsJson = "{}")
 }
 
 /** A private room of Count players (2 or 3), everyone connected. Players[0] made it and is the host. */
-bool MakeRoom(bool bRelay, int Count, int MaxPlayers, std::vector<std::unique_ptr<FP2PHarness>>& Players)
+bool MakeRoom(int Count, int MaxPlayers, std::vector<std::unique_ptr<FP2PHarness>>& Players)
 {
 	for (int Index = 0; Index < Count; ++Index) {
-		Players.push_back(MakeP2P(bRelay));
+		Players.push_back(MakeP2P());
 		if (!SignIn(*Players.back())) {
 			return false;
 		}
@@ -911,19 +915,19 @@ std::string Str(int64_t Number)
 	return std::to_string(Number);
 }
 
-// ---- the tests, written once and run for each transport ----
+} // namespace
 
-void TwoPlayersInAQueue(bool bRelay)
+INTEGRATION_TEST("p2p: two players in a queue: transport relay, host, players and their options, the round, Send / SendTo / Broadcast, Leave")
 {
-	auto A = MakeP2P(bRelay);
-	auto B = MakeP2P(bRelay);
+	auto A = MakeP2P();
+	auto B = MakeP2P();
 	REQUIRE(SignIn(*A) && SignIn(*B));
 	const std::string Queue = UniqueQueue();
 	FJoin JoinA;
 	A->Client->JoinQueue(Queue, Size(2, "{\"skin\":\"red\"}"), Into(JoinA));
 	REQUIRE(Adopt(*A, JoinA));
 	// alone in the queue room: the host, with nobody else yet
-	CHECK_EQ(A->Session->Transport(), std::string(bRelay ? "relay" : "direct"));
+	CHECK_EQ(A->Session->Transport(), std::string("relay"));
 	CHECK(A->Session->IsHost());
 	CHECK_EQ(A->Session->Host().Id, A->Id());
 	CHECK_EQ(A->Session->Code().size(), size_t(6));
@@ -943,11 +947,10 @@ void TwoPlayersInAQueue(bool bRelay)
 	CHECK_EQ(B->Session->Host().Name, A->Session->Me().Name);
 	CHECK_EQ(A->Seen.Hosts, std::vector<std::string>({Str(A->Id()) + " me"}));
 	CHECK_EQ(B->Seen.Hosts, std::vector<std::string>({Str(A->Id())}));
-	if (!bRelay) {
-		// direct: the host's game sees what each player joined with
-		CHECK(A->Session->Players()[1].Options == J("{\"skin\":\"blue\"}"));
-		CHECK(B->Session->Players()[0].Options == J("{\"skin\":\"red\"}"));
-	}
+	CHECK_EQ(B->Session->Transport(), std::string("relay"));
+	// each player's game sees what the other joined with
+	CHECK(A->Session->Players()[1].Options == J("{\"skin\":\"blue\"}"));
+	CHECK(B->Session->Players()[0].Options == J("{\"skin\":\"red\"}"));
 
 	// the round: made when the second player joined, with a game round for each
 	REQUIRE(Loop()->RunUntil([&]() { return !A->Session->Round().IsNull() && !B->Session->Round().IsNull(); }, Timeout));
@@ -975,7 +978,7 @@ void TwoPlayersInAQueue(bool bRelay)
 	CHECK(!A->Seen.HasMessage("go \"now\" from " + Str(A->Id())));
 
 	// a third player asking for the same queue gets a room of their own: this one is full
-	auto C = MakeP2P(bRelay);
+	auto C = MakeP2P();
 	REQUIRE(SignIn(*C));
 	FJoin JoinC;
 	C->Client->JoinQueue(Queue, Size(2), Into(JoinC));
@@ -992,12 +995,23 @@ void TwoPlayersInAQueue(bool bRelay)
 	C->Session->Leave();
 	Loop()->RunFor(0.3);
 	CHECK_EQ(A->Seen.Closed, std::vector<std::string>({"left"}));
+	// of GameFuse's P2P routes only the setup is asked for: rooms live on the multiplayer server
+	size_t SetupCalls = 0;
+	for (const FP2PHarness* Player : {A.get(), B.get(), C.get()}) {
+		for (const FPosixHttp::FRecord& Record : *Player->RawHttp->Requests) {
+			if (Record.Url.find("/api/v3/p2p/") != std::string::npos) {
+				CHECK(Record.Url.find("/api/v3/p2p/config") != std::string::npos);
+				++SetupCalls;
+			}
+		}
+	}
+	CHECK_EQ(SetupCalls, size_t(3)); // one before each join
 }
 
-void ThreePlayersMessages(bool bRelay)
+INTEGRATION_TEST("p2p: three players: messages reach the right players through the host; 48 KB limit")
 {
 	std::vector<std::unique_ptr<FP2PHarness>> P;
-	REQUIRE(MakeRoom(bRelay, 3, 3, P));
+	REQUIRE(MakeRoom(3, 3, P));
 	FP2PHarness& A = *P[0];
 	FP2PHarness& B = *P[1];
 	FP2PHarness& C = *P[2];
@@ -1044,10 +1058,10 @@ void ThreePlayersMessages(bool bRelay)
 	LeaveAll(P);
 }
 
-void SharedState(bool bRelay)
+INTEGRATION_TEST("p2p: SetState and UpdateState (nested merge, null removes, arrays replace) reach clients and a player who joins later")
 {
 	std::vector<std::unique_ptr<FP2PHarness>> P;
-	REQUIRE(MakeRoom(bRelay, 2, 3, P));
+	REQUIRE(MakeRoom(2, 3, P));
 	FP2PHarness& A = *P[0];
 	FP2PHarness& B = *P[1];
 	CHECK(B.Session->State() == J("{}"));
@@ -1071,7 +1085,7 @@ void SharedState(bool bRelay)
 	CHECK_EQ(A.Session->StateVersion(), 3);
 
 	// a player who joins later gets the whole state
-	P.push_back(MakeP2P(bRelay));
+	P.push_back(MakeP2P());
 	FP2PHarness& C = *P[2];
 	REQUIRE(SignIn(C));
 	FJoin JoinC;
@@ -1098,10 +1112,10 @@ void SharedState(bool bRelay)
 	LeaveAll(P);
 }
 
-void LockKickEnd(bool bRelay)
+INTEGRATION_TEST("p2p: Lock, Kick and End with results; host-only calls fail on a client")
 {
 	std::vector<std::unique_ptr<FP2PHarness>> P;
-	REQUIRE(MakeRoom(bRelay, 3, 4, P));
+	REQUIRE(MakeRoom(3, 4, P));
 	FP2PHarness& A = *P[0];
 	FP2PHarness& B = *P[1];
 	FP2PHarness& C = *P[2];
@@ -1119,7 +1133,7 @@ void LockKickEnd(bool bRelay)
 	// Lock: the room has a free seat (4), but nobody else may join
 	CHECK(A.Session->Lock(&Error));
 	Loop()->RunFor(0.7);
-	auto D = MakeP2P(bRelay);
+	auto D = MakeP2P();
 	REQUIRE(SignIn(*D));
 	FJoin JoinD;
 	D->Client->JoinRoom(A.Session->Code(), J("{}"), Into(JoinD));
@@ -1147,33 +1161,15 @@ void LockKickEnd(bool bRelay)
 	REQUIRE(A.WaitClosed() && B.WaitClosed());
 	CHECK_EQ(A.Seen.Closed, std::vector<std::string>({"ended"}));
 	CHECK_EQ(B.Seen.Closed, std::vector<std::string>({"ended"}));
-	if (!bRelay) {
-		// direct: the results went to GameFuse in its own words, and it took them
-		bool bFound = false;
-		for (const FPosixHttp::FRecord& Record : *A.RawHttp->Requests) {
-			if (Record.Url.find("/end") != std::string::npos) {
-				bFound = true;
-				CHECK_EQ(Record.Status, 200);
-				const Value Body = J(Record.Body);
-				CHECK(Body.Get("metadata") == J("{\"map\":\"x\"}"));
-				CHECK_EQ(Body.Get("results").Size(), size_t(2));
-				CHECK_EQ(Body.Get("results").At(1).Get("user_id").AsInt(), B.Id());
-				CHECK_EQ(Body.Get("results").At(1).Get("score").AsInt(), 3);
-				CHECK_EQ(Body.Get("results").At(1).Get("place").AsInt(), 2);
-				CHECK(Body.Get("results").At(1).Get("metadata") == J("{\"hits\":2}"));
-			}
-		}
-		CHECK(bFound);
-	}
 	// nothing can be done with a closed session
 	CHECK(!A.Session->SetState(J("{}"), &Error));
 	CHECK(Error.find("This session is closed") == 0);
 }
 
-void HostLeaves(bool bRelay)
+INTEGRATION_TEST("p2p: the host leaves and the next player becomes host with the state kept")
 {
 	std::vector<std::unique_ptr<FP2PHarness>> P;
-	REQUIRE(MakeRoom(bRelay, 3, 3, P));
+	REQUIRE(MakeRoom(3, 3, P));
 	FP2PHarness& A = *P[0];
 	FP2PHarness& B = *P[1];
 	FP2PHarness& C = *P[2];
@@ -1194,13 +1190,6 @@ void HostLeaves(bool bRelay)
 	CHECK_EQ(C.Seen.Hosts, std::vector<std::string>({Str(A.Id()), Str(B.Id())}));
 	REQUIRE(B.WaitPlayers(2) && C.WaitPlayers(2));
 	CHECK(B.Seen.Closed.empty() && C.Seen.Closed.empty());
-	if (!bRelay) {
-		// direct: both lost the old host for a moment and said so
-		CHECK_EQ(B.Seen.Reconnecting, 1);
-		CHECK_EQ(B.Seen.Reconnected, 1);
-		CHECK_EQ(C.Seen.Reconnecting, 1);
-		CHECK(Loop()->RunUntil([&]() { return C.Seen.Reconnected == 1; }, Timeout));
-	}
 
 	// the new host changes the state and the other player follows; messages flow again
 	REQUIRE(Loop()->RunUntil([&]() { return C.Session->StateVersion() == B.Session->StateVersion(); }, Timeout));
@@ -1216,10 +1205,10 @@ void HostLeaves(bool bRelay)
 	LeaveAll(P);
 }
 
-void HostVanishes(bool bRelay)
+INTEGRATION_TEST("p2p: the host vanishes without leaving and the others recover")
 {
 	std::vector<std::unique_ptr<FP2PHarness>> P;
-	REQUIRE(MakeRoom(bRelay, 3, 3, P));
+	REQUIRE(MakeRoom(3, 3, P));
 	FP2PHarness& B = *P[1];
 	FP2PHarness& C = *P[2];
 	const int64_t OldHost = P[0]->Id();
@@ -1239,19 +1228,14 @@ void HostVanishes(bool bRelay)
 	REQUIRE(C.WaitState("{\"score\":9}"));
 	CHECK(C.Session->Send("alive", Value(1)));
 	CHECK(B.WaitMessage("alive 1 from " + Str(C.Id())));
-	if (!bRelay) {
-		CHECK_EQ(B.Seen.Reconnecting, 1);
-		CHECK_EQ(C.Seen.Reconnecting, 1);
-		CHECK(Loop()->RunUntil([&]() { return B.Seen.Reconnected == 1 && C.Seen.Reconnected == 1; }, Timeout));
-	}
 	B.Session->Leave();
 	C.Session->Leave();
 	Loop()->RunFor(0.3);
 }
 
-void JoinErrors(bool bRelay)
+INTEGRATION_TEST("p2p: a private room by its code; join errors carry a Code (not_found, full)")
 {
-	auto A = MakeP2P(bRelay);
+	auto A = MakeP2P();
 	REQUIRE(SignIn(*A));
 
 	// a code nobody has
@@ -1265,7 +1249,7 @@ void JoinErrors(bool bRelay)
 
 	// a room that is full
 	std::vector<std::unique_ptr<FP2PHarness>> P;
-	REQUIRE(MakeRoom(bRelay, 2, 2, P));
+	REQUIRE(MakeRoom(2, 2, P));
 	FJoin Full;
 	A->Client->JoinRoom(P[0]->Session->Code(), J("{}"), Into(Full));
 	REQUIRE(Wait(Full));
@@ -1275,13 +1259,13 @@ void JoinErrors(bool bRelay)
 
 	// a room size GameFuse does not take
 	FJoin TooMany;
-	A->Client->CreateRoom(Size(bRelay ? 33 : 17), Into(TooMany));
+	A->Client->CreateRoom(Size(33), Into(TooMany));
 	REQUIRE(Wait(TooMany));
 	CHECK(!TooMany.Session);
-	CHECK(TooMany.Error.Message.find("MaxPlayers must be from 2 to") == 0);
+	CHECK(TooMany.Error.Message.find("MaxPlayers must be from 2 to 32") == 0);
 
 	// not signed in
-	auto Nobody = MakeP2P(bRelay);
+	auto Nobody = MakeP2P();
 	FJoin NotSignedIn;
 	Nobody->Client->CreateRoom(Size(2), Into(NotSignedIn));
 	REQUIRE(Wait(NotSignedIn));
@@ -1289,9 +1273,9 @@ void JoinErrors(bool bRelay)
 	LeaveAll(P);
 }
 
-void LeaveQueueWhileWaiting(bool bRelay)
+INTEGRATION_TEST("p2p: LeaveQueue closes a waiting session with 'left' and cancels a join on its way")
 {
-	auto A = MakeP2P(bRelay);
+	auto A = MakeP2P();
 	REQUIRE(SignIn(*A));
 	FJoin JoinA;
 	A->Client->JoinQueue(UniqueQueue(), Size(2), Into(JoinA));
@@ -1311,8 +1295,8 @@ void LeaveQueueWhileWaiting(bool bRelay)
 	Loop()->RunFor(0.5);
 
 	// a matched session is not touched by LeaveQueue
-	auto B = MakeP2P(bRelay);
-	auto C = MakeP2P(bRelay);
+	auto B = MakeP2P();
+	auto C = MakeP2P();
 	REQUIRE(SignIn(*B) && SignIn(*C));
 	const std::string Queue = UniqueQueue();
 	FJoin JoinB;
@@ -1330,28 +1314,9 @@ void LeaveQueueWhileWaiting(bool bRelay)
 	Loop()->RunFor(0.3);
 }
 
-} // namespace
-
-INTEGRATION_TEST("p2p relay: two players in a queue: host, players, the round, Send / SendTo / Broadcast, Leave") { TwoPlayersInAQueue(true); }
-INTEGRATION_TEST("p2p direct: two players in a queue: host, players, the round, Send / SendTo / Broadcast, Leave") { TwoPlayersInAQueue(false); }
-INTEGRATION_TEST("p2p relay: three players: messages reach the right players through the host; 48 KB limit") { ThreePlayersMessages(true); }
-INTEGRATION_TEST("p2p direct: three players: messages reach the right players through the host; 48 KB limit") { ThreePlayersMessages(false); }
-INTEGRATION_TEST("p2p relay: SetState and UpdateState (nested merge, null removes, arrays replace) reach clients and a player who joins later") { SharedState(true); }
-INTEGRATION_TEST("p2p direct: SetState and UpdateState (nested merge, null removes, arrays replace) reach clients and a player who joins later") { SharedState(false); }
-INTEGRATION_TEST("p2p relay: Lock, Kick and End with results; host-only calls fail on a client") { LockKickEnd(true); }
-INTEGRATION_TEST("p2p direct: Lock, Kick and End with results; host-only calls fail on a client") { LockKickEnd(false); }
-INTEGRATION_TEST("p2p relay: the host leaves and the next player becomes host with the state kept") { HostLeaves(true); }
-INTEGRATION_TEST("p2p direct: the host leaves and the next player becomes host with the state kept") { HostLeaves(false); }
-INTEGRATION_TEST("p2p relay: the host vanishes without leaving and the others recover") { HostVanishes(true); }
-INTEGRATION_TEST("p2p direct: the host vanishes without leaving and the others recover") { HostVanishes(false); }
-INTEGRATION_TEST("p2p relay: join errors carry a Code (not_found, full)") { JoinErrors(true); }
-INTEGRATION_TEST("p2p direct: join errors carry a Code (not_found, full)") { JoinErrors(false); }
-INTEGRATION_TEST("p2p relay: LeaveQueue closes a waiting session with 'left' and cancels a join on its way") { LeaveQueueWhileWaiting(true); }
-INTEGRATION_TEST("p2p direct: LeaveQueue closes a waiting session with 'left' and cancels a join on its way") { LeaveQueueWhileWaiting(false); }
-
 INTEGRATION_TEST("p2p: a game set up for room code on the servers fails with Code wrong_setup")
 {
-	auto Player = MakeP2P(false);
+	auto Player = MakeP2P();
 	FP2PClientConfig Config = Player->Client->Config();
 	Config.GameId = Stack().GameId;
 	Config.GameToken = Stack().GameToken;
@@ -1359,7 +1324,6 @@ INTEGRATION_TEST("p2p: a game set up for room code on the servers fails with Cod
 	Platform.Http = Player->Http;
 	Platform.Sockets = Player->Sockets;
 	Platform.Scheduler = std::make_shared<FLoopScheduler>(Loop());
-	Platform.Peers = Player->Peers;
 	Player->Client = FP2PClient::Create(Config, Platform);
 	REQUIRE(SignIn(*Player));
 	FJoin Outcome;
@@ -1368,443 +1332,13 @@ INTEGRATION_TEST("p2p: a game set up for room code on the servers fails with Cod
 	CHECK(!Outcome.Session);
 	CHECK_EQ(Outcome.Error.Code, std::string("wrong_setup"));
 	CHECK(Outcome.Error.Message.find("not set up for P2P Multiplayer") != std::string::npos);
+	CHECK(Outcome.Error.Message.find("choose the P2P Multiplayer setup") != std::string::npos);
 }
 
-INTEGRATION_TEST("p2p direct: on a platform that cannot connect directly the join fails with Code no_direct and names the relay setup")
-{
-	auto Player = MakeP2P(false);
-	Player->Peers->Why = "The engine's WebRTC module is not part of this build.";
-	REQUIRE(SignIn(*Player));
-	FJoin Outcome;
-	Player->Client->CreateRoom(Size(2), Into(Outcome));
-	REQUIRE(Wait(Outcome));
-	CHECK(!Outcome.Session);
-	CHECK_EQ(Outcome.Error.Code, std::string("no_direct"));
-	CHECK(Outcome.Error.Message.find("The engine's WebRTC module is not part of this build.") == 0);
-	CHECK(Outcome.Error.Message.find("choose the relay setup") != std::string::npos);
-	// and no room was made
-	for (const FPosixHttp::FRecord& Record : *Player->RawHttp->Requests) {
-		CHECK(Record.Url.find("/api/v3/p2p/rooms") == std::string::npos);
-	}
-}
-
-INTEGRATION_TEST("p2p direct: a queue session nobody joins closes with no_match after the wait the game chose")
-{
-	auto Player = MakeP2P(false, 1.5);
-	REQUIRE(SignIn(*Player));
-	FJoin Outcome;
-	Player->Client->JoinQueue(UniqueQueue(), Size(2), Into(Outcome));
-	REQUIRE(Adopt(*Player, Outcome));
-	const double Started = Loop()->Now();
-	REQUIRE(Player->WaitClosed());
-	CHECK(Player->Seen.Closed[0].find("no_match") == 0);
-	CHECK(Loop()->Now() - Started >= 1.4);
-	CHECK(Loop()->Now() - Started < 4);
-}
-
-INTEGRATION_TEST("p2p direct: a client that cannot reach the host tries three times, then closes with 'lost' and says why")
-{
-	auto A = MakeP2P(false);
-	auto B = MakeP2P(false);
-	REQUIRE(SignIn(*A) && SignIn(*B));
-	FJoin JoinA;
-	A->Client->CreateRoom(Size(2), Into(JoinA));
-	REQUIRE(Adopt(*A, JoinA));
-	// B joins by hand, so the test can shorten the 15 seconds a try takes.
-	bool bAnswered = false;
-	Value Room;
-	B->RawHttp->Post(Stack().ApiUrl + "/api/v3/p2p/rooms/join", {{"Content-Type", "application/json"}, {"authentication-token", B->Client->Token()}}, "{\"code\":\"" + A->Session->Code() + "\"}", [&](const FHttpResponse& Response) {
-		bAnswered = true;
-		Room = J(Response.Body).Get("room");
-	});
-	REQUIRE(Loop()->RunUntil([&]() { return bAnswered; }, Timeout));
-	REQUIRE(Room.IsObject());
-	B->Peers->bMakeNothing = true; // offers go out, nothing ever opens
-	FP2PDirectConfig Config;
-	Config.ApiUrl = Stack().ApiUrl;
-	Config.AuthToken = B->Client->Token();
-	Config.FastSeconds = 0.25;
-	Config.OfferSeconds = 0.6;
-	FPlatform Platform;
-	Platform.Http = B->Http;
-	Platform.Scheduler = std::make_shared<FLoopScheduler>(Loop());
-	Platform.Peers = B->Peers;
-	B->Session = FP2PSession::Create(std::make_shared<FP2PDirectLink>(Platform, Config, Room));
-	B->Seen.Listen(B->Session);
-	CHECK(B->Session->Send("early", Value(1))); // kept until the connection opens (it never does here)
-	const double Started = Loop()->Now();
-	REQUIRE(B->WaitClosed());
-	CHECK_EQ(B->Seen.Closed, std::vector<std::string>({"lost: Could not connect to the host. Some networks block direct connections."}));
-	CHECK_EQ(B->Peers->Made.size(), size_t(3));
-	CHECK(Loop()->Now() - Started >= 1.7);
-	CHECK(A->Seen.Messages.empty());
-	A->Session->Leave();
-	Loop()->RunFor(0.3);
-}
-
-namespace {
-
-/** Makes a room or joins one by hand (Body: the JSON of the call), so the test can shorten the link's timers. */
-bool RoomByHand(FP2PHarness& Player, const std::string& Path, const std::string& Body, FP2PDirectConfig Config)
-{
-	bool bAnswered = false;
-	Value Room;
-	Player.RawHttp->Post(Stack().ApiUrl + Path, {{"Content-Type", "application/json"}, {"authentication-token", Player.Client->Token()}}, Body, [&](const FHttpResponse& Response) {
-		bAnswered = true;
-		Room = J(Response.Body).Get("room");
-	});
-	if (!Loop()->RunUntil([&]() { return bAnswered; }, Timeout) || !Room.IsObject()) {
-		std::fprintf(stderr, "    %s by hand failed\n", Path.c_str());
-		return false;
-	}
-	Config.ApiUrl = Stack().ApiUrl;
-	Config.AuthToken = Player.Client->Token();
-	Config.FastSeconds = 0.25;
-	Config.OpenSeconds = 0.5;
-	FPlatform Platform;
-	Platform.Http = Player.Http;
-	Platform.Scheduler = std::make_shared<FLoopScheduler>(Loop());
-	Platform.Peers = Player.Peers;
-	if (std::getenv("GFMP_VERBOSE")) {
-		Platform.Log = [](const std::string& Line) { std::fprintf(stderr, "      %s\n", Line.c_str()); };
-	}
-	Player.Session = FP2PSession::Create(std::make_shared<FP2PDirectLink>(Platform, Config, Room));
-	Player.Seen.Listen(Player.Session);
-	return true;
-}
-
-} // namespace
-
-INTEGRATION_TEST("p2p direct: the host's game is told once when a matched player cannot connect to it (connect failed), not for one who connects in time, and again only after that player connected and got stuck again")
-{
-	CHECK_EQ(FP2PDirectConfig().ConnectFailedSeconds, 20.0); // what a game gets; the test's host waits 3 seconds
-	auto A = MakeP2P(false);
-	auto B = MakeP2P(false);
-	auto C = MakeP2P(false);
-	REQUIRE(SignIn(*A) && SignIn(*B) && SignIn(*C));
-	FP2PDirectConfig HostConfig;
-	HostConfig.ConnectFailedSeconds = 3;
-	REQUIRE(RoomByHand(*A, "/api/v3/p2p/rooms", "{\"max_players\":3,\"options\":{}}", HostConfig));
-	REQUIRE(A->Session->IsHost());
-
-	// B connects as usual, well within the wait: nothing is said about it
-	FJoin JoinB;
-	B->Client->JoinRoom(A->Session->Code(), J("{}"), Into(JoinB));
-	REQUIRE(Adopt(*B, JoinB));
-	REQUIRE(A->WaitPlayers(2) && B->WaitPlayers(2));
-
-	// C is matched (it is in the room, and GameFuse hears from it) but its connection never opens
-	C->Peers->bMakeNothing = true;
-	FP2PDirectConfig StuckConfig;
-	StuckConfig.OfferSeconds = 1;
-	StuckConfig.OfferTries = 1000; // it keeps trying for the whole test
-	REQUIRE(RoomByHand(*C, "/api/v3/p2p/rooms/join", "{\"code\":\"" + A->Session->Code() + "\"}", StuckConfig));
-	const double Joined = Loop()->Now();
-	REQUIRE(A->WaitPlayers(3, false));
-	Loop()->RunFor(2.0);
-	CHECK(A->Seen.ConnectFailed.empty()); // not before the wait is over
-	REQUIRE(Loop()->RunUntil([&]() { return !A->Seen.ConnectFailed.empty(); }, Timeout));
-	CHECK_EQ(A->Seen.ConnectFailed, std::vector<std::string>({Str(C->Id()) + " " + C->Session->Me().Name}));
-	CHECK(Loop()->Now() - Joined >= 2.9);
-	CHECK(Loop()->Now() - Joined < 6);
-	CHECK(!A->Session->IsClosed() && A->Session->IsHost());
-
-	// once only, however long C stays stuck; and the clients' games hear nothing
-	Loop()->RunFor(4.0);
-	CHECK_EQ(A->Seen.ConnectFailed.size(), size_t(1));
-	CHECK(B->Seen.ConnectFailed.empty() && C->Seen.ConnectFailed.empty());
-
-	// C gets through after all, then loses the connection and cannot get it back: the host is told again
-	C->Peers->bMakeNothing = false;
-	REQUIRE(A->WaitPlayers(3));
-	Loop()->RunFor(4.0);
-	CHECK_EQ(A->Seen.ConnectFailed.size(), size_t(1)); // connected: nothing more
-	C->Peers->bMakeNothing = true;
-	const double Broken = Loop()->Now();
-	C->Peers->BreakAll();
-	REQUIRE(Loop()->RunUntil([&]() { return A->Seen.ConnectFailed.size() == 2; }, Timeout));
-	CHECK_EQ(A->Seen.ConnectFailed[1], A->Seen.ConnectFailed[0]);
-	CHECK(Loop()->Now() - Broken >= 2.9);
-	Loop()->RunFor(4.0);
-	CHECK_EQ(A->Seen.ConnectFailed.size(), size_t(2));
-	CHECK(B->Seen.ConnectFailed.empty() && C->Seen.ConnectFailed.empty());
-	CHECK(A->Session->IsHost() && A->Seen.Closed.empty());
-
-	A->Session->Leave();
-	B->Session->Leave();
-	C->Session->Leave();
-	Loop()->RunFor(0.3);
-}
-
-INTEGRATION_TEST("p2p direct: a message sent before the first connection opens goes out when it does; the game's own ICE servers are used")
-{
-	auto A = MakeP2P(false);
-	auto B = MakeP2P(false);
-	FP2PIceServer Turn;
-	Turn.Urls = {"turn:turn.example.com:3478"};
-	Turn.Username = "u";
-	Turn.Credential = "p";
-	B->Client->SetIceServers({Turn});
-	REQUIRE(SignIn(*A) && SignIn(*B));
-	FJoin JoinA;
-	A->Client->CreateRoom(Size(2), Into(JoinA));
-	REQUIRE(Adopt(*A, JoinA));
-	FJoin JoinB;
-	B->Client->JoinRoom(A->Session->Code(), J("{}"), Into(JoinB));
-	REQUIRE(Adopt(*B, JoinB));
-	CHECK(B->Session->Send("hello", Value("early"))); // at once, before any connection
-	CHECK(A->WaitMessage("hello \"early\" from " + Str(B->Id())));
-	REQUIRE(B->Peers->LastIceServers.size() == 1);
-	CHECK_EQ(B->Peers->LastIceServers[0].Urls[0], std::string("turn:turn.example.com:3478"));
-	CHECK_EQ(B->Peers->LastIceServers[0].Credential, std::string("p"));
-	// the host uses the list GameFuse gives
-	REQUIRE(A->Peers->LastIceServers.size() == 1);
-	CHECK(A->Peers->LastIceServers[0].Urls[0].find("stun:") == 0);
-	A->Session->Leave();
-	B->Session->Leave();
-	Loop()->RunFor(0.3);
-}
-
-INTEGRATION_TEST("p2p direct: one client of three loses its connection: the host stays, the client gets back to it and gets the state it missed")
+INTEGRATION_TEST("p2p: every player's options are in the player list")
 {
 	std::vector<std::unique_ptr<FP2PHarness>> P;
-	REQUIRE(MakeRoom(false, 3, 3, P));
-	FP2PHarness& A = *P[0];
-	FP2PHarness& B = *P[1];
-	FP2PHarness& C = *P[2];
-	CHECK(A.Session->SetState(J("{\"n\":1}")));
-	REQUIRE(B.WaitState("{\"n\":1}") && C.WaitState("{\"n\":1}"));
-	// Only the connection between the host and B breaks (on both sides).
-	REQUIRE(!A.Peers->Made.empty() && A.Peers->Made[0].lock());
-	A.Peers->Made[0].lock()->Break(); // (the host's first connection is the one B offered)
-	REQUIRE(Loop()->RunUntil([&]() { return B.Seen.Reconnecting == 1; }, Timeout));
-	CHECK(A.Session->UpdateState(J("{\"n\":2}"))); // B misses this change
-	REQUIRE(Loop()->RunUntil([&]() { return B.Seen.Reconnected == 1; }, Timeout));
-	CHECK(A.Session->IsHost());
-	CHECK_EQ(B.Session->Host().Id, A.Id());
-	CHECK_EQ(C.Session->Host().Id, A.Id());
-	CHECK_EQ(C.Seen.Reconnecting, 0);
-	REQUIRE(B.WaitState("{\"n\":2}")); // the whole state came with the new connection
-	CHECK(B.Session->Send("back", Value(2)));
-	CHECK(A.WaitMessage("back 2 from " + Str(B.Id())));
-	CHECK(!A.Seen.HasMessage("dropped 1 from " + Str(B.Id())));
-	CHECK_EQ(B.Seen.Hosts.size(), size_t(1));
-	LeaveAll(P);
-}
-
-INTEGRATION_TEST("p2p direct: once everyone is connected and the room is locked nobody calls GameFuse; a dropped connection starts the calls again until it is back")
-{
-	std::vector<std::unique_ptr<FP2PHarness>> P;
-	REQUIRE(MakeRoom(false, 2, 2, P)); // (a room that fills is locked)
-	FP2PHarness& A = *P[0];
-	FP2PHarness& B = *P[1];
-	Loop()->RunFor(1.5); // the host tells GameFuse who is connected, then stops
-	const int HostCalls = A.Http->Count("/sync");
-	const int ClientCalls = B.Http->Count("/sync");
-	CHECK(HostCalls > 0 && ClientCalls > 0);
-	const size_t AllCalls = A.Http->Posts.size() + B.Http->Posts.size();
-	Loop()->RunFor(3.0);
-	CHECK(B.Session->Send("quiet", Value(1)));
-	CHECK(A.WaitMessage("quiet 1 from " + Str(B.Id())));
-	CHECK_EQ(A.Http->Count("/sync"), HostCalls);
-	CHECK_EQ(B.Http->Count("/sync"), ClientCalls);
-	CHECK_EQ(A.Http->Posts.size() + B.Http->Posts.size(), AllCalls); // nothing else went to GameFuse either
-
-	// the connection drops (both sides see it): both start calling again, and the client gets back
-	REQUIRE(!A.Peers->Made.empty() && A.Peers->Made[0].lock());
-	A.Peers->Made[0].lock()->Break();
-	REQUIRE(Loop()->RunUntil([&]() { return B.Seen.Reconnected == 1; }, Timeout));
-	REQUIRE(A.WaitPlayers(2) && B.WaitPlayers(2));
-	CHECK(A.Http->Count("/sync") > HostCalls);
-	CHECK(B.Http->Count("/sync") > ClientCalls);
-	CHECK(A.Session->IsHost() && !B.Session->IsHost());
-	CHECK_EQ(B.Seen.Hosts.size(), size_t(1));
-
-	// and then it is quiet again
-	Loop()->RunFor(1.5);
-	const int HostAfter = A.Http->Count("/sync");
-	const int ClientAfter = B.Http->Count("/sync");
-	Loop()->RunFor(3.0);
-	CHECK_EQ(A.Http->Count("/sync"), HostAfter);
-	CHECK_EQ(B.Http->Count("/sync"), ClientAfter);
-	CHECK(A.Seen.Closed.empty() && B.Seen.Closed.empty());
-	LeaveAll(P);
-}
-
-INTEGRATION_TEST("p2p direct: a connected client learns of a player added to the game round from the host's frame, without calling GameFuse")
-{
-	std::vector<std::unique_ptr<FP2PHarness>> P;
-	REQUIRE(MakeRoom(false, 2, 3, P));
-	FP2PHarness& A = *P[0];
-	FP2PHarness& B = *P[1];
-	REQUIRE(Loop()->RunUntil([&]() { return !B.Session->Round().IsNull(); }, Timeout));
-	Loop()->RunFor(1.0);
-	const int ClientCalls = B.Http->Count("/sync");
-	const int HostCalls = A.Http->Count("/sync");
-
-	auto C = MakeP2P(false);
-	REQUIRE(SignIn(*C));
-	FJoin JoinC;
-	C->Client->JoinRoom(A.Session->Code(), J("{}"), Into(JoinC));
-	REQUIRE(Adopt(*C, JoinC));
-	const std::string CId = Str(C->Id());
-	REQUIRE(Loop()->RunUntil([&]() { return B.Session->Round().Get("gameRoundIds").Get(CId).AsInt() > 0; }, Timeout));
-	CHECK(B.Session->Round() == A.Session->Round());
-	CHECK(Loop()->RunUntil([&]() { return C->Session->Round() == A.Session->Round(); }, Timeout));
-	CHECK_EQ(B.Seen.Rounds.size(), size_t(2));
-	CHECK_EQ(B.Http->Count("/sync"), ClientCalls); // B never asked GameFuse
-	CHECK(A.Http->Count("/sync") > HostCalls); // (the host of a room that still takes players keeps asking)
-	P.push_back(std::move(C));
-	LeaveAll(P);
-}
-
-INTEGRATION_TEST("p2p direct: a client that misses a state change asks the host for the whole state (resync)")
-{
-	std::vector<std::unique_ptr<FP2PHarness>> P;
-	REQUIRE(MakeRoom(false, 2, 2, P));
-	FP2PHarness& A = *P[0];
-	FP2PHarness& B = *P[1];
-	CHECK(A.Session->SetState(J("{\"n\":1}")));
-	REQUIRE(B.WaitState("{\"n\":1}"));
-	REQUIRE(!B.Peers->Made.empty() && B.Peers->Made.back().lock());
-	B.Peers->Made.back().lock()->DropIncoming = 1; // the next frame for B is lost on the way
-	CHECK(A.Session->UpdateState(J("{\"n\":2,\"a\":true}")));
-	CHECK(A.Session->UpdateState(J("{\"n\":3}")));
-	REQUIRE(B.WaitState("{\"n\":3,\"a\":true}"));
-	CHECK_EQ(B.Session->StateVersion(), A.Session->StateVersion());
-	CHECK(B.Seen.States.back().find("| whole") != std::string::npos);
-	CHECK_EQ(B.Seen.Reconnecting, 0);
-	// and changes follow as before
-	CHECK(A.Session->UpdateState(J("{\"n\":4}")));
-	REQUIRE(B.WaitState("{\"n\":4,\"a\":true}"));
-	LeaveAll(P);
-}
-
-INTEGRATION_TEST("p2p direct: a frame that cannot be sent to a client: it gets the whole state on the next tick, or its connection is dropped and it connects again")
-{
-	std::vector<std::unique_ptr<FP2PHarness>> P;
-	REQUIRE(MakeRoom(false, 2, 2, P));
-	FP2PHarness& A = *P[0];
-	FP2PHarness& B = *P[1];
-	CHECK(A.Session->SetState(J("{\"n\":1}")));
-	REQUIRE(B.WaitState("{\"n\":1}"));
-	REQUIRE(!A.Peers->Made.empty() && A.Peers->Made.back().lock());
-	A.Peers->Made.back().lock()->FailSends = 1;
-	CHECK(A.Session->UpdateState(J("{\"n\":2}"))); // not sent
-	REQUIRE(B.WaitState("{\"n\":2}"));
-	CHECK(B.Seen.States.back().find("| whole") != std::string::npos);
-	CHECK_EQ(B.Session->StateVersion(), A.Session->StateVersion());
-	CHECK_EQ(B.Seen.Reconnecting, 0);
-
-	// the whole state cannot be sent either: the host lets the connection go, and B comes back
-	A.Peers->Made.back().lock()->FailSends = 2;
-	CHECK(A.Session->UpdateState(J("{\"n\":3}")));
-	REQUIRE(Loop()->RunUntil([&]() { return B.Seen.Reconnected == 1; }, Timeout));
-	REQUIRE(B.WaitState("{\"n\":3}"));
-	CHECK(A.Session->IsHost());
-	CHECK(A.Seen.Closed.empty() && B.Seen.Closed.empty());
-	LeaveAll(P);
-}
-
-INTEGRATION_TEST("p2p direct: connection messages of a sync that fails (503, no answer) are sent again; a sync GameFuse refuses for good closes with 'lost' and its words")
-{
-	auto A = MakeP2P(false);
-	REQUIRE(SignIn(*A));
-	FJoin JoinA;
-	A->Client->CreateRoom(Size(4), Into(JoinA));
-	REQUIRE(Adopt(*A, JoinA));
-
-	// B's first two syncs fail: the first carried its offer
-	auto B = MakeP2P(false);
-	REQUIRE(SignIn(*B));
-	B->Http->Fail("/sync", 2, 503, "{\"error\":\"down\"}");
-	FJoin JoinB;
-	B->Client->JoinRoom(A->Session->Code(), J("{}"), Into(JoinB));
-	REQUIRE(Adopt(*B, JoinB));
-	const double Began = Loop()->Now();
-	REQUIRE(Loop()->RunUntil([&]() { return B->Session->GetLink()->IsConnectedToHost(); }, Timeout));
-	REQUIRE(A->WaitPlayers(2)); // (the host lists a player as connected once its channel is open)
-	CHECK(Loop()->Now() - Began < 8); // (without the offer sent again it would take the 15 seconds of a new try)
-	CHECK(B->Http->Count("/sync") >= 3);
-	CHECK_EQ(B->Peers->Made.size(), size_t(1)); // the same offer, not a new try
-
-	// the host's answer is in a sync that gets no answer at all
-	auto C = MakeP2P(false);
-	REQUIRE(SignIn(*C));
-	FJoin JoinC;
-	C->Client->JoinRoom(A->Session->Code(), J("{}"), Into(JoinC));
-	REQUIRE(Adopt(*C, JoinC));
-	const size_t HostPeers = A->Peers->Made.size();
-	REQUIRE(Loop()->RunUntil([&]() { return A->Peers->Made.size() > HostPeers; }, Timeout)); // the host has C's offer
-	A->Http->Fail("/sync", 2, 0);
-	const double BeganC = Loop()->Now();
-	REQUIRE(Loop()->RunUntil([&]() { return C->Session->GetLink()->IsConnectedToHost(); }, Timeout));
-	REQUIRE(A->WaitPlayers(3));
-	CHECK(Loop()->Now() - BeganC < 8);
-	CHECK_EQ(C->Peers->Made.size(), size_t(1));
-	CHECK(A->Seen.Closed.empty() && B->Seen.Closed.empty());
-
-	// refused for good (for example the game was switched off): no retry, closed 'lost' with what GameFuse said
-	auto D = MakeP2P(false);
-	REQUIRE(SignIn(*D));
-	D->Http->Fail("/sync", 1, 403, "{\"error\":\"Multiplayer is switched off for this game.\",\"reason\":\"not_enabled\"}");
-	FJoin JoinD;
-	D->Client->JoinRoom(A->Session->Code(), J("{}"), Into(JoinD));
-	REQUIRE(Adopt(*D, JoinD));
-	REQUIRE(D->WaitClosed());
-	CHECK_EQ(D->Seen.Closed, std::vector<std::string>({"lost: Multiplayer is switched off for this game."}));
-	CHECK_EQ(D->Http->Count("/sync"), 1);
-	A->Session->Leave();
-	B->Session->Leave();
-	C->Session->Leave();
-	Loop()->RunFor(0.3);
-}
-
-INTEGRATION_TEST("p2p direct: End asks GameFuse first; when that fails the game is told, nobody is closed, and End can be called again")
-{
-	std::vector<std::unique_ptr<FP2PHarness>> P;
-	REQUIRE(MakeRoom(false, 2, 2, P));
-	FP2PHarness& A = *P[0];
-	FP2PHarness& B = *P[1];
-	std::string Error;
-
-	// GameFuse is down: three tries, then the game hears it
-	A.Http->Fail("/end", 3, 503);
-	CHECK(A.Session->End(Value(), Value(), &Error));
-	REQUIRE(Loop()->RunUntil([&]() { return !A.Seen.Failed.empty(); }, Timeout));
-	CHECK_EQ(A.Http->Count("/end"), 3);
-	CHECK_EQ(A.Seen.Failed.size(), size_t(1));
-	CHECK(A.Seen.Failed[0].find("end: End: GameFuse did not save the results, so the session is still open.") == 0);
-	Loop()->RunFor(1.2);
-	CHECK(A.Seen.Closed.empty() && B.Seen.Closed.empty()); // no goodbye went out
-	CHECK(!A.Session->IsClosed() && !B.Session->IsClosed());
-	CHECK(B.Session->Send("still", Value(1)));
-	CHECK(A.WaitMessage("still 1 from " + Str(B.Id())));
-
-	// GameFuse refuses (results too long, say): no retry, and its words are passed on
-	A.Http->Fail("/end", 1, 422, "{\"error\":\"The results are too long.\"}");
-	CHECK(A.Session->End(Value(), Value(), &Error));
-	REQUIRE(Loop()->RunUntil([&]() { return A.Seen.Failed.size() == 2; }, Timeout));
-	CHECK_EQ(A.Http->Count("/end"), 4);
-	CHECK(A.Seen.Failed[1].find("The results are too long.") != std::string::npos);
-	CHECK(A.Seen.Closed.empty() && B.Seen.Closed.empty());
-
-	// one failed try, then it goes through: everyone closes with 'ended'
-	A.Http->Fail("/end", 1, 0);
-	Value Results = Value::MakeArray();
-	Results.Push(Value::MakeObject().Set("userId", A.Id()).Set("score", 2));
-	CHECK(A.Session->End(Results, Value(), &Error));
-	REQUIRE(A.WaitClosed() && B.WaitClosed());
-	CHECK_EQ(A.Seen.Closed, std::vector<std::string>({"ended"}));
-	CHECK_EQ(B.Seen.Closed, std::vector<std::string>({"ended"}));
-	CHECK_EQ(A.Http->Count("/end"), 6);
-	CHECK_EQ(A.Seen.Failed.size(), size_t(2));
-}
-
-INTEGRATION_TEST("p2p relay: every player's options are in the player list")
-{
-	std::vector<std::unique_ptr<FP2PHarness>> P;
-	REQUIRE(MakeRoom(true, 3, 3, P));
+	REQUIRE(MakeRoom(3, 3, P));
 	const std::vector<std::string> Skins = {"red", "p1", "p2"};
 	for (auto& Player : P) {
 		REQUIRE(Player->Session->Players().size() == 3);
@@ -1812,38 +1346,5 @@ INTEGRATION_TEST("p2p relay: every player's options are in the player list")
 			CHECK(Player->Session->Players()[Index].Options == J("{\"skin\":\"" + Skins[Index] + "\"}"));
 		}
 	}
-	LeaveAll(P);
-}
-
-INTEGRATION_TEST("p2p direct: with two players, a client that loses the host takes over; the old host follows it as a client")
-{
-	std::vector<std::unique_ptr<FP2PHarness>> P;
-	REQUIRE(MakeRoom(false, 2, 2, P));
-	FP2PHarness& A = *P[0];
-	FP2PHarness& B = *P[1];
-	CHECK(A.Session->SetState(J("{\"n\":1}")));
-	REQUIRE(B.WaitState("{\"n\":1}"));
-	// The host loses its network for a while: the connection breaks and its calls to GameFuse get no answer.
-	A.Http->bDown = true;
-	A.Peers->BreakAll();
-	REQUIRE(Loop()->RunUntil([&]() { return B.Session->IsHost(); }, Timeout));
-	A.Http->bDown = false; // back: its next sync says who the host is now
-	REQUIRE(Loop()->RunUntil([&]() { return B.Session->IsHost() && !A.Session->IsHost() && A.Session->Host().Id == B.Id(); }, Timeout));
-	REQUIRE(A.WaitPlayers(2) && B.WaitPlayers(2));
-	CHECK_EQ(B.Seen.Reconnecting, 1);
-	CHECK_EQ(B.Seen.Reconnected, 1);
-	CHECK_EQ(A.Seen.Reconnecting, 1);
-	CHECK(Loop()->RunUntil([&]() { return A.Seen.Reconnected == 1; }, Timeout));
-	std::string Error;
-	CHECK(B.Session->UpdateState(J("{\"n\":5}"), &Error));
-	REQUIRE(A.WaitState("{\"n\":5}"));
-	CHECK(!A.Session->UpdateState(J("{\"n\":6}"), &Error));
-	CHECK(A.Session->Send("hi", Value(1)));
-	CHECK(B.WaitMessage("hi 1 from " + Str(A.Id())));
-	// and it holds: nobody takes the host back
-	Loop()->RunFor(2.0);
-	CHECK(B.Session->IsHost());
-	CHECK_EQ(B.Seen.Hosts.size(), size_t(2));
-	CHECK(A.Seen.Closed.empty() && B.Seen.Closed.empty());
 	LeaveAll(P);
 }

@@ -213,18 +213,6 @@ void UGameFuseP2PSession::Init(std::shared_ptr<GameFuseMP::FP2PSession> InSessio
 			}
 		}
 	});
-	Session->OnConnectFailed([Weak](const GameFuseMP::FP2PPlayer& Player) {
-		UGameFuseP2PSession* Self = Weak.Get();
-		if (!Self) {
-			return;
-		}
-		const FGFP2PPlayer Stuck = ToPlayer(Player);
-		UE_LOG(LogGameFuse, Warning, TEXT("P2P session %s: player %lld (%s) was matched but could not connect to the host."), *Self->GetCode(), Stuck.Id, *Stuck.Name);
-		Self->OnConnectFailedNative.Broadcast(Stuck);
-		if (UGameFuseP2PSession* Again = Weak.Get()) {
-			Again->OnConnectFailed.Broadcast(Stuck);
-		}
-	});
 	Session->OnReconnecting([Weak]() {
 		if (UGameFuseP2PSession* Self = Weak.Get()) {
 			Self->OnReconnectingNative.Broadcast();

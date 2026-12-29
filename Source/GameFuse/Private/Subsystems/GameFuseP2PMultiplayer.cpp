@@ -14,7 +14,6 @@
 #include "Multiplayer/Core/GFMPJson.h"
 #include "Multiplayer/Core/GFP2PClient.h"
 #include "Multiplayer/GameFuseMultiplayerPlatform.h"
-#include "Multiplayer/GameFuseP2PWebRTC.h"
 #include "Subsystems/GameFuseManager.h"
 #include "Subsystems/GameFuseUser.h"
 
@@ -26,26 +25,6 @@ FGFMultiplayerError ToError(const GameFuseMP::FError& Error)
 	Result.Message = GameFuseMPUnreal::ToFString(Error.Message);
 	Result.Code = GameFuseMPUnreal::ToFString(Error.Code);
 	Result.Status = Error.Status;
-	return Result;
-}
-
-std::vector<GameFuseMP::FP2PIceServer> ToIceServers(const TArray<FGFP2PIceServer>& Servers)
-{
-	std::vector<GameFuseMP::FP2PIceServer> Result;
-	for (const FGFP2PIceServer& Server : Servers) {
-		GameFuseMP::FP2PIceServer Entry;
-		for (const FString& Url : Server.Urls) {
-			if (!Url.TrimStartAndEnd().IsEmpty()) {
-				Entry.Urls.push_back(GameFuseMPUnreal::ToStd(Url.TrimStartAndEnd()));
-			}
-		}
-		if (Entry.Urls.empty()) {
-			continue;
-		}
-		Entry.Username = GameFuseMPUnreal::ToStd(Server.Username);
-		Entry.Credential = GameFuseMPUnreal::ToStd(Server.Credential);
-		Result.push_back(Entry);
-	}
 	return Result;
 }
 
@@ -100,39 +79,6 @@ void UGameFuseP2PMultiplayer::SetClientVersion(const FString& InClientVersion)
 	ClientVersion = InClientVersion;
 }
 
-void UGameFuseP2PMultiplayer::SetNoMatchSeconds(float Seconds)
-{
-	NoMatchSeconds = FMath::Max(Seconds, 1.0f);
-	if (Client) {
-		Client->SetNoMatchSeconds(NoMatchSeconds);
-	}
-}
-
-float UGameFuseP2PMultiplayer::GetNoMatchSeconds() const
-{
-	return NoMatchSeconds;
-}
-
-void UGameFuseP2PMultiplayer::SetIceServers(const TArray<FGFP2PIceServer>& Servers)
-{
-	IceServers = Servers;
-	if (Client) {
-		Client->SetIceServers(GameFuseP2PMultiplayerDetail::ToIceServers(IceServers));
-	}
-}
-
-bool UGameFuseP2PMultiplayer::IsDirectSupported()
-{
-	return GameFuseMPUnreal::HasWebRTC();
-}
-
-void UGameFuseP2PMultiplayer::SetSyncSeconds(float Fast, float Open)
-{
-	SyncFast = Fast;
-	SyncOpen = Open;
-	bClientStale = true;
-}
-
 GameFuseMP::FP2PClient* UGameFuseP2PMultiplayer::GetClient()
 {
 	int32 GameId = GameIdOverride;
@@ -143,7 +89,7 @@ GameFuseMP::FP2PClient* UGameFuseP2PMultiplayer::GetClient()
 			GameToken = Manager->GetGameToken();
 		}
 	}
-	if (!Client || bClientStale || ClientGameId != GameId || ClientGameToken != GameToken || ClientApiUrl != ApiUrl) {
+	if (!Client || ClientGameId != GameId || ClientGameToken != GameToken || ClientApiUrl != ApiUrl) {
 		// Carry the sign-in over to the new client.
 		std::string Token;
 		bool bWasGuest = false;
@@ -156,15 +102,10 @@ GameFuseMP::FP2PClient* UGameFuseP2PMultiplayer::GetClient()
 		Config.ApiUrl = GameFuseMPUnreal::ToStd(ApiUrl);
 		Config.GameId = GameId;
 		Config.GameToken = GameFuseMPUnreal::ToStd(GameToken);
-		Config.IceServers = GameFuseP2PMultiplayerDetail::ToIceServers(IceServers);
-		Config.NoMatchSeconds = NoMatchSeconds;
-		Config.SyncFastSeconds = SyncFast;
-		Config.SyncOpenSeconds = SyncOpen;
 		Client = GameFuseMP::FP2PClient::Create(Config, GameFuseMPUnreal::MakeUnrealPlatform());
 		ClientGameId = GameId;
 		ClientGameToken = GameToken;
 		ClientApiUrl = ApiUrl;
-		bClientStale = false;
 		// A guest belongs to one game, so only a signed-in player's token carries over to another game.
 		if (!Token.empty() && (!bWasGuest || PreviousGameId == GameId)) {
 			Client->UseToken(Token);

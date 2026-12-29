@@ -6,13 +6,11 @@ Everything public is a game instance subsystem under `Public/Subsystems/`:
 - `GameFuseUser` - sign up / sign in / sign in with Steam / link a Steam account, score, credits, attributes, purchased store items, leaderboard entries
 - `GameFuseFriends`, `GameFuseGroups`, `GameFuseChat`, `GameFuseRounds` - the social features (`GameFuseFriends` also fetches Steam friends who play the game, and keeps that answer for 60 seconds)
 - `GameFuseMultiplayer` - realtime rooms (`Objects/GameFuseRoom`)
-- `GameFuseP2PMultiplayer` - P2P Multiplayer: GameFuse matches the players, they send game data to each other, one player's game is the host (`Objects/GameFuseP2PSession`)
-  - Players stop calling GameFuse once they are connected: the core (`Private/Multiplayer/Core/GFP2PDirectLink`) calls the room's `sync` only while a player is still connecting, while the room still takes players, and after a connection drops.
-  - `UGameFuseP2PSession::End` asks GameFuse first. `OnClosed` with `ended` follows when the results are saved; `OnEndFailed` (and `GetLastError`) when they are not, and the session stays open. A failed `Lock` or `Kick` also reaches `GetLastError` and the log.
-  - On the relay setup every player's options are in `GetPlayers()`, as on the P2P setup.
-  - `UGameFuseP2PSession::OnConnectFailed` comes from the direct link (`FP2PDirectLink::WatchConnects`): on the host, a player who is in the room and present for `FP2PDirectConfig::ConnectFailedSeconds` (20) with no open connection is reported once, and again only after their connection opened and was lost again. The relay link never reports it.
-  - A join the plan does not allow fails with `Error.Code` `plan_limit`; a platform with no engine WebRTC library fails direct joins with `no_direct` (the build prints one warning line for it).
-  - Real WebRTC was run on a Mac with Unreal Engine 5.9 (`Tests/Interop/run_unreal_p2p_tests.sh`); the other platforms and engine versions are built but not run.
+- `GameFuseP2PMultiplayer` - P2P Multiplayer: GameFuse matches the players, one player's game is the host, and every message passes through a GameFuse multiplayer server that only forwards it (`Objects/GameFuseP2PSession`)
+  - Before every join the core (`Private/Multiplayer/Core/GFP2PClient`) asks `GET /api/v3/p2p/config`. Transport `relay` joins through the multiplayer server (`GFP2PRelayLink`, built on the room-code client). No transport (multiplayer off, or a game that runs room code) fails with `not_enabled` or `wrong_setup`; any other transport fails with `wrong_setup` and says to update the plugin.
+  - `UGameFuseP2PSession::End` sends the results to the multiplayer server, which saves them and closes the room: `OnClosed` with `ended` follows. `OnEndFailed` (and `GetLastError`) fire when the results are too long to send, and the session stays open. A `Lock` or `Kick` that cannot be sent also reaches `GetLastError` and the log.
+  - Every player's options are in `GetPlayers()`.
+  - Tested on a Mac with Unreal Engine 5.9 (`Tests/Standalone/run_tests.sh`, `Tests/Interop/run_unreal_p2p_tests.sh`); the other platforms and engine versions use the same code but the tests were not run on them.
 
 Each subsystem has C++ functions that take a typed callback, and `BP_` functions (the Blueprint nodes) that take an `FBP_GFApiCallback`.
 

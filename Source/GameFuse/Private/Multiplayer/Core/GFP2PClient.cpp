@@ -9,7 +9,6 @@
 #include "GFP2PClient.h"
 
 #include "GFMPJson.h"
-#include "GFP2PDirectLink.h"
 #include "GFP2PRelayLink.h"
 
 namespace GameFuseMP {
@@ -24,7 +23,7 @@ struct FP2PClient::FPending
 
 namespace P2PClientDetail {
 
-const int RelayMaxPlayers = 32;
+const int MaxPlayers = 32;
 const double HostKnownSeconds = 10;
 
 FError MakeError(const std::string& Message, const std::string& Code = std::string(), int Status = 0)
@@ -89,7 +88,7 @@ FP2PClient::FP2PClient(FP2PClientConfig InConfig, FPlatform InPlatform) :
 	if (!Platform.Storage) {
 		Platform.Storage = std::make_shared<FMemoryStorage>();
 	}
-	// The relay setup must not leave a room-code session behind for Resume: a P2P session cannot be resumed.
+	// The relay link must not leave a room-code session behind for Resume: a P2P session cannot be resumed.
 	Platform.SessionStorage = std::make_shared<FMemoryStorage>();
 	FClientConfig InnerConfig;
 	InnerConfig.ApiUrl = ClientConfig.ApiUrl;
@@ -242,7 +241,7 @@ void FP2PClient::Join(FRequest Request, FJoinDone Done)
 	Pending->Done = std::move(Done);
 	PendingJoins.push_back(Pending);
 
-	// How this game's players connect is the game's setting, so ask before every join.
+	// The game's multiplayer setup can change on the dashboard, so ask before every join.
 	std::weak_ptr<FP2PClient> Weak = shared_from_this();
 	Call("/api/v3/p2p/config", std::string(), [Weak, Pending, Request](const FHttpResponse& Response) {
 		std::shared_ptr<FP2PClient> Self = Weak.lock();
@@ -259,94 +258,24 @@ void FP2PClient::Join(FRequest Request, FJoinDone Done)
 		}
 		const Value Setup = P2PClientDetail::ParseBody(Response.Body);
 		const std::string& Transport = Setup.Get("transport").AsString();
-		const bool bRelay = Transport == "relay";
-		if (!bRelay && Transport != "direct") {
+		if (Transport.empty()) {
 			if (!Setup.Get("enabled").AsBool()) {
 				Self->Finish(Pending, nullptr, P2PClientDetail::MakeError("Multiplayer is not switched on for this game. Switch it on in the GameFuse dashboard, on the game's Multiplayer tab.", "not_enabled"));
 			} else {
-				Self->Finish(Pending, nullptr, P2PClientDetail::MakeError("This game is not set up for P2P Multiplayer. In the GameFuse dashboard, on the game's Multiplayer tab, choose the P2P or the relay setup. (A game that runs room code on the servers uses GameFuseMultiplayer.)", "wrong_setup"));
+				Self->Finish(Pending, nullptr, P2PClientDetail::MakeError("This game is not set up for P2P Multiplayer. In the GameFuse dashboard, on the game's Multiplayer tab, choose the P2P Multiplayer setup. (A game that runs room code on the servers uses GameFuseMultiplayer.)", "wrong_setup"));
 			}
 			return;
 		}
-		if (Request.Mode != EMode::Code) {
-			const int64_t Most = bRelay ? P2PClientDetail::RelayMaxPlayers : (Setup.Get("max_players").AsInt() > 0 ? Setup.Get("max_players").AsInt() : 16);
-			if (Request.Options.MaxPlayers < 2 || Request.Options.MaxPlayers > Most) {
-				Self->Finish(Pending, nullptr, P2PClientDetail::MakeError("MaxPlayers must be from 2 to " + std::to_string(Most) + "; it is " + std::to_string(Request.Options.MaxPlayers) + "."));
-				return;
-			}
-		}
-		if (bRelay) {
-			Self->JoinRelay(Pending, Request);
-		} else {
-			Self->JoinDirect(Pending, Request, Setup);
-		}
-	});
-}
-
-void FP2PClient::JoinDirect(const std::shared_ptr<FPending>& Pending, const FRequest& Request, const Value& Setup)
-{
-	const std::string Why = Platform.Peers ? Platform.Peers->Unavailable() : std::string("This build of the game has nothing to make direct connections with.");
-	if (!Why.empty()) {
-		Finish(Pending, nullptr, P2PClientDetail::MakeError(Why + " Players on this platform cannot connect directly. In the GameFuse dashboard, on the game's Multiplayer tab, choose the relay setup: the game code stays the same.", "no_direct"));
-		return;
-	}
-	Value Body = Value::MakeObject();
-	std::string Path;
-	if (Request.Mode == EMode::Queue) {
-		Path = "/api/v3/p2p/queue";
-		Body.Set("queue", Request.Argument);
-		if (!Request.Options.ClientVersion.empty()) {
-			Body.Set("client_version", Request.Options.ClientVersion);
-		}
-		Body.Set("max_players", Request.Options.MaxPlayers);
-	} else if (Request.Mode == EMode::Create) {
-		Path = "/api/v3/p2p/rooms";
-		Body.Set("max_players", Request.Options.MaxPlayers);
-	} else {
-		Path = "/api/v3/p2p/rooms/join";
-		Body.Set("code", Request.Argument);
-	}
-	Body.Set("options", Request.Options.Options);
-
-	FP2PDirectConfig LinkConfig;
-	LinkConfig.ApiUrl = ClientConfig.ApiUrl;
-	LinkConfig.IceServers = !ClientConfig.IceServers.empty() ? ClientConfig.IceServers : ReadIceServers(Setup.Get("ice_servers"));
-	LinkConfig.NoMatchSeconds = ClientConfig.NoMatchSeconds;
-	const Value& Sync = Setup.Get("sync");
-	auto Seconds = [&Sync](const char* Key, double Override, double Fallback) {
-		if (Override > 0) {
-			return Override;
-		}
-		const double Milliseconds = Sync.Get(Key).AsDouble();
-		return Milliseconds > 0 ? Milliseconds / 1000.0 : Fallback;
-	};
-	LinkConfig.FastSeconds = Seconds("fast_ms", ClientConfig.SyncFastSeconds, 1);
-	LinkConfig.OpenSeconds = Seconds("open_ms", ClientConfig.SyncOpenSeconds, 2);
-
-	std::weak_ptr<FP2PClient> Weak = shared_from_this();
-	Call(Path, Json::Write(Body), [Weak, Pending, LinkConfig](const FHttpResponse& Response) {
-		std::shared_ptr<FP2PClient> Self = Weak.lock();
-		if (!Self) {
+		if (Transport != "relay") {
+			// A way of connecting this version does not have: say so rather than try anything.
+			Self->Finish(Pending, nullptr, P2PClientDetail::MakeError("GameFuse says this game's players connect by \"" + Transport + "\", which this version of the GameFuse plugin cannot do. Update the plugin.", "wrong_setup"));
 			return;
 		}
-		if (!Response.bConnected) {
-			Self->Finish(Pending, nullptr, P2PClientDetail::CouldNotReach(Self->ClientConfig.ApiUrl));
+		if (Request.Mode != EMode::Code && (Request.Options.MaxPlayers < 2 || Request.Options.MaxPlayers > P2PClientDetail::MaxPlayers)) {
+			Self->Finish(Pending, nullptr, P2PClientDetail::MakeError("MaxPlayers must be from 2 to " + std::to_string(P2PClientDetail::MaxPlayers) + "; it is " + std::to_string(Request.Options.MaxPlayers) + "."));
 			return;
 		}
-		if (!P2PClientDetail::IsOk(Response)) {
-			Self->Finish(Pending, nullptr, P2PClientDetail::Refused(Response, "GameFuse refused the join"));
-			return;
-		}
-		const Value Room = P2PClientDetail::ParseBody(Response.Body).Get("room");
-		if (!Room.IsObject() || Room.Get("id").AsInt() == 0 || !Room.Get("me").IsObject()) {
-			Self->Finish(Pending, nullptr, P2PClientDetail::MakeError("GameFuse answered the join without a room. Try again."));
-			return;
-		}
-		FP2PDirectConfig Ready = LinkConfig;
-		Ready.AuthToken = Self->Inner->Token(); // (after the call: a renewed guest has a new token)
-		std::shared_ptr<FP2PDirectLink> Link = std::make_shared<FP2PDirectLink>(Self->Platform, Ready, Room);
-		// (If LeaveQueue already answered, Finish leaves this session, which gives the seat back.)
-		Self->Finish(Pending, FP2PSession::Create(Link), FError());
+		Self->JoinRelay(Pending, Request);
 	});
 }
 
@@ -369,6 +298,8 @@ void FP2PClient::JoinRelay(const std::shared_ptr<FPending>& Pending, const FRequ
 					Error.Code = "not_found";
 				} else if (Error.Status == 409 && Error.Message.find("full") != std::string::npos) {
 					Error.Code = "full";
+				} else if (Error.Status == 429) {
+					Error.Code = "busy"; // too many calls: try again in a moment
 				}
 			}
 			Self->Finish(Pending, nullptr, Error);
